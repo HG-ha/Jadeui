@@ -153,9 +153,7 @@ class Menu:
         return ids
 
     @classmethod
-    def attach_context_menu(
-        cls, window: Union[int, Any], items: List[Dict[str, Any]]
-    ) -> List[int]:
+    def attach_context_menu(cls, window: Union[int, Any], items: List[Dict[str, Any]]) -> List[int]:
         """为窗口绑定右键菜单
 
         在 ``context-menu`` 事件中自动用本菜单调用 jade_set_context_menu_items。

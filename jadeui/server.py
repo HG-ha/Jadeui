@@ -41,9 +41,7 @@ class LocalServer:
         self._url: Optional[str] = None
         self._running = False
 
-    def start(
-        self, app_name: str = "app", root_path: str = "web", hot_reload: bool = False
-    ) -> str:
+    def start(self, app_name: str = "app", root_path: str = "web", hot_reload: bool = False) -> str:
         """Start the local protocol service
 
         JadeView 2.x: 底层 ``create_local_server`` 已改名 ``set_protocol_service_path``，

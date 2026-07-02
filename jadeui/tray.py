@@ -218,7 +218,9 @@ class Tray:
         tray_id = d.get("tray_id") or d.get("trayId")
         # 优先按 tray_id 定位实例，否则遍历所有实例查找该 key
         instances = (
-            [cls._instances[tray_id]] if tray_id in cls._instances else list(cls._instances.values())
+            [cls._instances[tray_id]]
+            if tray_id in cls._instances
+            else list(cls._instances.values())
         )
         for inst in instances:
             cb = inst._menu_callbacks.get(key)
@@ -235,7 +237,9 @@ class Tray:
         tray_id = d.get("tray_id") or d.get("trayId")
         event = d.get("event") or d.get("type") or ""
         instances = (
-            [cls._instances[tray_id]] if tray_id in cls._instances else list(cls._instances.values())
+            [cls._instances[tray_id]]
+            if tray_id in cls._instances
+            else list(cls._instances.values())
         )
         for inst in instances:
             if inst._click_callback:

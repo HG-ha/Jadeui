@@ -21,6 +21,7 @@ Window(title="My App", url="https://example.com").run()
 | [router_demo](./router_demo/) | 内置路由系统，多页面应用 | ⭐⭐⭐ |
 | [p3_demo](./p3_demo/) | 系统托盘、全局热键、剪贴板、系统信息、窗口增强 (v2.2.4+) | ⭐⭐⭐ |
 | [v23_demo](./v23_demo/) | YAML 存储、窗口层级、文件图标、NTP、拖拽事件 (v2.3.0-beta.9+) | ⭐⭐⭐ |
+| [linux_demo](./linux_demo/) | Linux/WSLg 运行时诊断与 IPC bridge 探针 | ⭐⭐ |
 | [custom_template](./custom_template/) | 自定义 HTML 模板 | ⭐⭐⭐ |
 | [vue_app](./vue_app/) | Vue.js 前端框架集成 | ⭐⭐⭐ |
 

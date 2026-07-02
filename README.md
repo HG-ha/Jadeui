@@ -50,6 +50,11 @@ jadeui-download              # 下载当前 SDK 适配版本的最新 build
 jadeui-download --build 26G01 # 固定下载指定 build
 ```
 
+当前按运行平台和 Python 解释器架构选择上游原生包：
+
+- Windows: `x86` / `x64` / `arm64`，下载 `JadeView_win_{arch}_*.zip`，加载 `JadeView_{arch}.dll`
+- Linux: `x64` / `arm64`，下载 `JadeView_linux_{arch}_*.tar.gz`，加载 `libJadeView.so`
+
 跨 minor/major 的原生版本升级（如 `2.2` -> `2.3`）可能包含 ABI/API 变化，必须由 SDK 显式适配后再升级。
 
 ## 快速开始
@@ -129,9 +134,11 @@ python scripts/build.py your_app.py -o your_app
 
 ## 系统要求
 
-- **操作系统**: Windows 10/11
+- **操作系统**: Windows 10/11；Linux x64 / arm64
 - **Python**: 3.7+
-- **Python 架构**: 支持 x64 / x86 / arm64；JadeUI 会按 Python 解释器架构下载匹配的 JadeView DLL。
+- **Python 架构**: Windows 支持 x86 / x64 / arm64；Linux 支持 x64 / arm64。JadeUI 会按 Python 解释器架构下载匹配的 JadeView 原生库。
+
+> Linux 32 位 Python 暂不支持，因为 JadeView v2.3.0-beta.9 未发布 `linux_x86` 原生包。
 
 ## 许可证
 

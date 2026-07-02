@@ -29,6 +29,17 @@ F = TypeVar("F", bound=Callable[..., Any])
 logger = logging.getLogger(__name__)
 
 
+def _json_object(data_str: str) -> Dict[str, Any]:
+    """Parse JSON event data and coerce non-object payloads to an empty dict."""
+    if not data_str:
+        return {}
+    try:
+        data = _json_loads(data_str)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 # Theme constants
 class Theme:
     """Window theme constants"""
@@ -690,7 +701,7 @@ class Window(EventEmitter):
             try:
                 # 解析 JSON
                 data_str = json_data.decode("utf-8") if json_data else "{}"
-                data_dict = _json_loads(data_str) if data_str else {}
+                data_dict = _json_object(data_str)
                 logger.debug(f"Event {event}: window={window_id}, data={data_str}")
 
                 # 提取参数
@@ -906,8 +917,7 @@ class Window(EventEmitter):
         # 注册默认的窗口操作 IPC 处理器
         ipc = IPCManager()
 
-        @ipc.on("windowAction")
-        def _handle_window_action(window_id: int, action: str) -> str:
+        def _handle_window_action_value(window_id: int, action: str) -> str:
             logger.debug(f"windowAction received: window_id={window_id}, action={action}")
             win = Window.get_window_by_id(window_id)
             if win:
@@ -920,6 +930,20 @@ class Window(EventEmitter):
             else:
                 logger.warning(f"Window not found: {window_id}")
             return '{"success": true}'
+
+        @ipc.on("windowAction")
+        def _handle_window_action(window_id: int, action: str) -> str:
+            return _handle_window_action_value(window_id, action)
+
+        for _action_name in ("minimize", "maximize", "close"):
+
+            @ipc.on(f"windowAction:{_action_name}")
+            def _handle_window_action_channel(
+                window_id: int,
+                _message: str,
+                action: str = _action_name,
+            ) -> str:
+                return _handle_window_action_value(window_id, action)
 
         # 保存 window 引用，在 on_ready 中显示
         window = self
@@ -1464,7 +1488,7 @@ class Window(EventEmitter):
         @ipc.on("__js_result__")
         def handle_js_result(window_id: int, message: str) -> int:
             try:
-                data = _json_loads(message) if message else {}
+                data = _json_object(message)
                 callback_id = data.get("callbackId")
                 result = data.get("result")
                 error = data.get("error")
@@ -1737,7 +1761,7 @@ class Window(EventEmitter):
                 data_str = json_data.decode("utf-8") if json_data else "{}"
                 window = cls._windows.get(window_id)
                 if window:
-                    data = _json_loads(data_str) if data_str else {}
+                    data = _json_object(data_str)
                     url = data.get("url", "")
                     logger.debug(f"Page load: {window_id}, {url}")
                     window.emit("page-loaded", url, "complete")
@@ -1774,7 +1798,7 @@ class Window(EventEmitter):
         """
         try:
             data_str = json_data.decode("utf-8") if json_data else "{}"
-            data = _json_loads(data_str) if data_str else {}
+            data = _json_object(data_str)
 
             phase = data.get("type")
             x = data.get("x", 0)
