@@ -198,9 +198,7 @@ class Dialog:
         )
 
         if callback is not None:
-            return Dialog._call_async(
-                "jade_dialog_show_open_dialog_async", params, callback
-            )
+            return Dialog._call_async("jade_dialog_show_open_dialog_async", params, callback)
 
         ptr = dll.jade_dialog_show_open_dialog(ctypes.byref(params))
         return _parse_result(_read_result_ptr(ptr))
@@ -254,9 +252,7 @@ class Dialog:
         )
 
         if callback is not None:
-            return Dialog._call_async(
-                "jade_dialog_show_save_dialog_async", params, callback
-            )
+            return Dialog._call_async("jade_dialog_show_save_dialog_async", params, callback)
 
         ptr = dll.jade_dialog_show_save_dialog(ctypes.byref(params))
         return _parse_result(_read_result_ptr(ptr))
@@ -328,9 +324,7 @@ class Dialog:
         )
 
         if callback is not None:
-            return Dialog._call_async(
-                "jade_dialog_show_message_box_async", params, callback
-            )
+            return Dialog._call_async("jade_dialog_show_message_box_async", params, callback)
 
         ptr = dll.jade_dialog_show_message_box(ctypes.byref(params))
         return _parse_result(_read_result_ptr(ptr))

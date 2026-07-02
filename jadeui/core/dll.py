@@ -393,7 +393,9 @@ class DLLManager:
         # 系统信息 / 版本
         self._try_bind("is_windows_11", [], ctypes.c_int)
         self._try_bind("jadeview_version", [ctypes.c_char_p, ctypes.c_size_t], ctypes.c_int)
-        self._try_bind("get_webview_url", [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_int], ctypes.c_int)
+        self._try_bind(
+            "get_webview_url", [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
+        )
 
         # ==================== Dialog API (JadeView 2.x) ====================
         # 参考: https://jade.run/docs/api

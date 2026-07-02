@@ -97,12 +97,16 @@ def rgba_to_hex(color: object) -> Optional[bytes]:
     if isinstance(color, RGBA):
         return color.to_hex().encode("utf-8")
     if isinstance(color, dict):
-        return RGBA(
-            color.get("r", 255),
-            color.get("g", 255),
-            color.get("b", 255),
-            color.get("a", 255),
-        ).to_hex().encode("utf-8")
+        return (
+            RGBA(
+                color.get("r", 255),
+                color.get("g", 255),
+                color.get("b", 255),
+                color.get("a", 255),
+            )
+            .to_hex()
+            .encode("utf-8")
+        )
     if isinstance(color, bytes):
         return color
     if isinstance(color, str):

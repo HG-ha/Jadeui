@@ -399,9 +399,7 @@ def download_dll(
     platform_tag = get_platform_tag()
     arch = arch or get_architecture()
     validate_platform_arch(platform_tag, arch)
-    build = build or (
-        get_latest_build(version, arch, platform_tag) if latest_build else DLL_BUILD
-    )
+    build = build or (get_latest_build(version, arch, platform_tag) if latest_build else DLL_BUILD)
     install_dir = install_dir or get_install_dir()
 
     url = get_download_url(version, arch, build, platform_tag)
