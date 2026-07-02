@@ -30,7 +30,6 @@ from jadeui import (  # noqa: E402
     __version__,
 )
 
-
 ipc = IPCManager()
 app = JadeUIApp()
 

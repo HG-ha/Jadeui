@@ -7,6 +7,8 @@ Inter-process communication between Python backend and web frontend.
 from __future__ import annotations
 
 import logging
+import os
+import weakref
 from typing import Any, Callable, Dict, Optional
 
 from .core import DLLManager
@@ -14,6 +16,10 @@ from .core.types import IpcCallback, IPCHandler
 from .exceptions import IPCError
 
 logger = logging.getLogger(__name__)
+
+
+def _ipc_debug_enabled() -> bool:
+    return os.environ.get("JADEUI_IPC_DEBUG", "").lower() in {"1", "true", "yes", "on"}
 
 
 class IPCManager:
@@ -33,6 +39,8 @@ class IPCManager:
         ipc.send(window_id, 'chat', 'Hello from Python!')
     """
 
+    _instances: weakref.WeakSet["IPCManager"] = weakref.WeakSet()
+
     def __init__(self, dll_manager: Optional[DLLManager] = None):
         """Initialize IPC manager
 
@@ -44,7 +52,9 @@ class IPCManager:
             self.dll_manager.load()
 
         self._handlers: Dict[str, Callable[[int, str], Any]] = {}
+        self._ipc_callbacks: Dict[str, IpcCallback] = {}
         self._callbacks = []  # Prevent garbage collection
+        self._instances.add(self)
 
     def register_handler(self, channel: str, handler: IPCHandler) -> None:
         """Register an IPC message handler
@@ -60,12 +70,26 @@ class IPCManager:
             logger.warning(f"Handler for channel '{channel}' already exists, replacing")
 
         self._handlers[channel] = handler
+        self._bind_handler(channel)
+
+    def _bind_handler(self, channel: str) -> None:
+        """Bind one registered handler to the native runtime."""
+        if channel not in self._handlers:
+            raise IPCError(f"No IPC handler registered for channel '{channel}'")
 
         # Create ctypes callback (返回 void* - jade_text_create 指针)
         @IpcCallback
         def ipc_callback(window_id, message):
             return self._handle_message(window_id, channel, message)
 
+        old_callback = self._ipc_callbacks.get(channel)
+        if old_callback is not None:
+            try:
+                self._callbacks.remove(old_callback)
+            except ValueError:
+                pass
+
+        self._ipc_callbacks[channel] = ipc_callback
         self._callbacks.append(ipc_callback)
 
         # Register with DLL
@@ -80,6 +104,17 @@ class IPCManager:
             raise IPCError(f"Failed to register IPC handler for channel '{channel}'")
 
         logger.info(f"Registered IPC handler for channel: {channel}")
+
+    def rebind_handlers(self) -> None:
+        """Re-register all handlers after JadeView initialization."""
+        for channel in list(self._handlers):
+            self._bind_handler(channel)
+
+    @classmethod
+    def rebind_all(cls) -> None:
+        """Re-register handlers for all IPC managers."""
+        for manager in list(cls._instances):
+            manager.rebind_handlers()
 
     def send(self, window_id: int, channel: str, message: str) -> None:
         """Send an IPC message to a window
@@ -132,11 +167,18 @@ class IPCManager:
             logger.debug(
                 f"IPC message received: channel={channel}, window_id={window_id}, message={message_str}"
             )
+            if _ipc_debug_enabled():
+                print(
+                    f"[ipc] <- channel={channel} window_id={window_id} message={message_str}",
+                    flush=True,
+                )
 
             if channel in self._handlers:
                 handler = self._handlers[channel]
                 result = handler(window_id, message_str)
                 logger.debug(f"IPC handler for '{channel}' returned: {result}")
+                if _ipc_debug_enabled():
+                    print(f"[ipc] -> channel={channel} result={result}", flush=True)
 
                 # 如果有返回值，使用 jade_text_create 创建文本
                 if result is not None:
@@ -159,6 +201,11 @@ class IPCManager:
             import traceback
 
             traceback.print_exc()
+            if _ipc_debug_enabled():
+                response = f"IPC handler error on '{channel}': {type(e).__name__}: {e}"
+                ptr = self.dll_manager.jade_text_create(response.encode("utf-8"))
+                if ptr:
+                    return ptr
             return 0
 
     def on(self, channel: str) -> Callable[[IPCHandler], IPCHandler]:

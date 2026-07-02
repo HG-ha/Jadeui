@@ -25,6 +25,7 @@ venv/
 ENV/
 env/
 .venv/
+.venv-*/
 
 # IDE
 .idea/
@@ -46,6 +47,7 @@ htmlcov/
 # Build
 *.manifest
 *.spec
+.tmp_jadeview_*/
 
 # DLL (development only, included in wheel)
 jadeui/dll/

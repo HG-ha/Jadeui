@@ -13,6 +13,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.7",
     "Programming Language :: Python :: 3.8",
@@ -55,10 +56,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["jadeui"]
-# artifacts 用于包含非 Python 文件（如 DLL）
-# 只包含 .dll 文件，排除 .pdb/.lib/.exp 调试和链接文件
+# artifacts 用于包含非 Python 文件（如 DLL/.so）
+# 只包含运行时原生库，排除 .pdb/.lib/.exp/.a 调试和链接文件
 artifacts = [
     "jadeui/dll/**/*.dll",
+    "jadeui/dll/**/*.so",
 ]
 
 [tool.hatch.build.targets.sdist]

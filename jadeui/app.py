@@ -9,6 +9,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 from typing import Any, Callable, Optional
 
 from .core import DLLManager, LifecycleManager
@@ -68,6 +69,8 @@ class JadeUIApp(EventEmitter):
         self._dev_tools_enabled = False
         self._log_file: Optional[str] = None
         self._data_directory: Optional[str] = None
+        self._shutting_down = False
+        self._run_stop_event = threading.Event()
 
         # Callback references to prevent garbage collection
         self._callbacks: list = []
@@ -213,6 +216,15 @@ class JadeUIApp(EventEmitter):
             # Register global event handlers
             self._register_global_events()
 
+            # Some runtimes clear IPC registrations during JadeView_init. Restore any
+            # handlers that user code registered before app.run()/initialize().
+            try:
+                from .ipc import IPCManager
+
+                IPCManager.rebind_all()
+            except Exception as e:
+                logger.warning(f"Failed to rebind IPC handlers after initialization: {e}")
+
             self._initialized = True
             logger.info("JadeUI application initialized successfully")
             return self
@@ -310,9 +322,47 @@ class JadeUIApp(EventEmitter):
     def _on_window_all_closed(self) -> None:
         """Handle window-all-closed event"""
         logger.info("All windows closed")
+        self._run_stop_event.set()
         self.emit("window-all-closed")
         # Default behavior: cleanup when all windows are closed
         self._cleanup()
+
+    def _active_window_count(self) -> int:
+        """Return the number of Python-tracked active windows."""
+        try:
+            from .window import Window
+
+            return len(Window.get_all_windows())
+        except Exception as e:
+            logger.debug(f"Could not read active window count: {e}")
+            return 0
+
+    def _native_window_count(self) -> Optional[int]:
+        """Return the native window count when the runtime exposes it."""
+        try:
+            if self.dll_manager.has_function("get_window_count"):
+                return int(self.dll_manager.get_window_count())
+        except Exception as e:
+            logger.debug(f"Could not read native window count: {e}")
+        return None
+
+    def _wait_for_windows_after_native_loop_return(self, elapsed_seconds: float) -> None:
+        """Keep non-Windows apps alive if the native loop returns with open windows."""
+        if sys.platform == "win32" or self._active_window_count() == 0:
+            return
+
+        logger.warning(
+            "Native message loop returned after %.3fs with active windows; "
+            "waiting in Python fallback loop",
+            elapsed_seconds,
+        )
+        while not self._shutting_down and self._active_window_count() > 0:
+            native_count = self._native_window_count()
+            if native_count == 0:
+                logger.info("No native windows remain; leaving Python fallback loop")
+                break
+            if self._run_stop_event.wait(0.05):
+                break
 
     def run(self) -> None:
         """Start the application message loop
@@ -330,7 +380,12 @@ class JadeUIApp(EventEmitter):
 
         logger.info("Starting JadeUI message loop")
         try:
+            self._run_stop_event.clear()
+            started_at = time.monotonic()
             self.dll_manager.run_message_loop()
+            self._wait_for_windows_after_native_loop_return(
+                time.monotonic() - started_at,
+            )
         except KeyboardInterrupt:
             logger.info("Application interrupted by user (Ctrl+C)")
         finally:
@@ -425,6 +480,8 @@ class JadeUIApp(EventEmitter):
         Cleans up all resources and exits the message loop.
         """
         logger.info("Quitting JadeUI application")
+        self._shutting_down = True
+        self._run_stop_event.set()
         self.emit("before-quit")
         self._cleanup()
 

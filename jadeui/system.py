@@ -17,7 +17,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
-from typing import Any, List, Optional
+from typing import List, Optional
 
 from .core import DLLManager
 

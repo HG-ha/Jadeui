@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JadeUI Linux Diagnostic Demo</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", "Noto Sans CJK SC", Arial, sans-serif;
+      color: #202826;
+      background: #f5f6f4;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      border-bottom: 1px solid #d8ded8;
+      background: #ffffff;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+      gap: 16px;
+      padding: 16px;
+    }
+    section {
+      border: 1px solid #d8ded8;
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 16px;
+      box-shadow: 0 10px 24px rgba(35, 46, 42, 0.08);
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #58625f;
+      letter-spacing: 0;
+      text-transform: uppercase;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      min-height: 38px;
+      padding: 0 14px;
+      border: 1px solid #cdd6d0;
+      border-radius: 8px;
+      color: #17201d;
+      background: #eef2ef;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.primary {
+      border-color: #158574;
+      color: #ffffff;
+      background: #158574;
+    }
+    button:active { transform: translateY(1px); }
+    .stack {
+      display: grid;
+      gap: 16px;
+    }
+    pre {
+      min-height: 240px;
+      max-height: 520px;
+      overflow: auto;
+      margin: 0;
+      padding: 14px;
+      border: 1px solid #d8ded8;
+      border-radius: 8px;
+      color: #13201c;
+      background: #f8faf8;
+      font: 13px/1.5 Consolas, "SFMono-Regular", monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      color: #58625f;
+      background: #eef2ef;
+      font-size: 12px;
+    }
+    .warn { color: #8a4300; }
+    .ok { color: #08735f; }
+    @media (max-width: 860px) {
+      main { grid-template-columns: 1fr; }
+      .grid { grid-template-columns: 1fr; }
+      header { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>JadeUI Linux / WSLg 诊断</h1>
+      <div class="status" id="bridge-status">等待 JadeView bridge</div>
+    </div>
+    <div class="row">
+      <button onclick="runAllProbes()">运行 IPC 探针</button>
+      <button class="primary" onclick="invokeFire('closeLinuxDemo')">关闭窗口</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="stack">
+      <section>
+        <h2>环境与原生能力</h2>
+        <div class="grid">
+          <button class="primary" onclick="invokeFire('envInfo')">读取环境</button>
+          <button onclick="invokeFire('fileIconLinux')">文件图标</button>
+          <button onclick="invokeFire('storageWriteLinux')">写入 YAML</button>
+          <button onclick="invokeFire('storageReadLinux')">读取 YAML</button>
+          <button onclick="invokeFire('toggleSkipTaskbarLinux')">切换任务栏</button>
+          <button onclick="invokeFire('toggleNoActivateLinux')">切换不抢焦点</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>窗口层级</h2>
+        <div class="grid">
+          <button onclick="invokeFire('setLevelLinux:normal')">普通</button>
+          <button onclick="invokeFire('setLevelLinux:topmost')">置顶</button>
+          <button onclick="invokeFire('setLevelLinux:bottom')">置底</button>
+          <button onclick="invokeFire('setLevelLinux:desktop')">桌面层</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>IPC payload 探针</h2>
+        <div class="grid">
+          <button class="primary" onclick="probeNoPayload()">无 payload</button>
+          <button onclick="probeString()">字符串 payload</button>
+          <button onclick="probeJsonString()">JSON 字符串 payload</button>
+          <button onclick="probeObject()">对象 payload</button>
+          <button onclick="probeNumber()">数字 payload</button>
+          <button onclick="probeChannel()">channel 携参</button>
+        </div>
+      </section>
+    </div>
+
+    <section>
+      <h2>输出</h2>
+      <pre id="output">准备就绪。</pre>
+    </section>
+  </main>
+
+  <script>
+    const output = document.getElementById('output');
+    const statusEl = document.getElementById('bridge-status');
+    let collectingProbes = false;
+    let probeRows = [];
+
+    function parseResult(result) {
+      if (typeof result === 'string') {
+        try { return JSON.parse(result); } catch (_) { return result; }
+      }
+      return result;
+    }
+
+    function unwrapEnvelope(data) {
+      const parsed = parseResult(data);
+      if (parsed && parsed.title && Object.prototype.hasOwnProperty.call(parsed, 'result')) {
+        return parsed;
+      }
+      return { title: 'invoke return', result: parsed };
+    }
+
+    function print(title, result, meta = null) {
+      const parsed = parseResult(result);
+      output.textContent = `${title}\n${JSON.stringify(parsed, null, 2)}`;
+      if (meta) {
+        output.textContent += `\n\ninvoke 状态\n${JSON.stringify(meta, null, 2)}`;
+      }
+      if (parsed && parsed.hasPayload && parsed.isLiteralNull) {
+        output.textContent += '\n\n结论：这是带 payload 调用，但 Python 收到 literal null；payload 在原生 bridge 层丢失。';
+      } else if (parsed && !parsed.hasPayload && parsed.isLiteralNull) {
+        output.textContent += '\n\n结论：这是无 payload 调用，收到 literal null 仅作为 Linux baseline。';
+      } else if (parsed && parsed.isEmpty && title.includes('payload')) {
+        output.textContent += '\n\n结论：Python 收到空字符串，payload 没有按预期传到 Python。';
+      }
+    }
+
+    function handlePushedResult(data) {
+      const envelope = unwrapEnvelope(data);
+      if (collectingProbes && envelope.title.startsWith('IPC probe:')) {
+        probeRows.push(envelope);
+        print('IPC probe summary', probeRows);
+        return;
+      }
+      print(envelope.title, envelope.result, { resultSource: 'ipc.send push' });
+    }
+
+    if (window.jade && jade.on) {
+      jade.on('linuxDemo:result', handlePushedResult);
+    }
+
+    async function invokeFire(channel, payload, hasPayload = false) {
+      try {
+        const result = hasPayload ? await jade.invoke(channel, payload) : await jade.invoke(channel);
+        const envelope = unwrapEnvelope(result);
+        if (!collectingProbes || !channel.startsWith('ipcProbe')) {
+          print(envelope.title || channel, envelope.result, { invokePromise: 'resolved' });
+        }
+        return { ok: true, result: envelope.result };
+      } catch (error) {
+        if (!collectingProbes || !channel.startsWith('ipcProbe')) {
+          print(channel, { waitingForPush: true }, { invokePromise: 'rejected', error: error.message });
+        }
+        return { ok: false, error: error.message };
+      }
+    }
+
+    function probeNoPayload() {
+      return invokeFire('ipcProbe:noPayload');
+    }
+
+    function probeString() {
+      return invokeFire('ipcProbe:string', 'hello-linux', true);
+    }
+
+    function probeJsonString() {
+      return invokeFire(
+        'ipcProbe:jsonString',
+        JSON.stringify({ source: 'linux-demo', kind: 'json-string', at: Date.now() }),
+        true
+      );
+    }
+
+    function probeObject() {
+      return invokeFire('ipcProbe:object', { source: 'linux-demo', kind: 'object', at: Date.now() }, true);
+    }
+
+    function probeNumber() {
+      return invokeFire('ipcProbe:number', 2309, true);
+    }
+
+    async function probeChannel() {
+      await invokeFire('ipcProbe:channel');
+    }
+
+    async function runAllProbes() {
+      collectingProbes = true;
+      probeRows = [];
+      output.textContent = 'IPC probe summary\n等待后端推送结果...';
+
+      await invokeFire('ipcProbe:noPayload');
+      await invokeFire('ipcProbe:string', 'hello-linux', true);
+      await invokeFire('ipcProbe:jsonString', JSON.stringify({ source: 'linux-demo', at: Date.now() }), true);
+      await invokeFire('ipcProbe:object', { source: 'linux-demo', at: Date.now() }, true);
+      await invokeFire('ipcProbe:number', 2309, true);
+      await invokeFire('ipcProbe:channel');
+
+      window.setTimeout(() => {
+        collectingProbes = false;
+        print('IPC probe summary', probeRows, {
+          note: 'If invokePromise rejected but rows arrived here, backend execution and ipc.send push work; the invoke return path is broken.',
+        });
+      }, 500);
+    }
+
+    if (window.jade && jade.invoke) {
+      statusEl.textContent = 'JadeView bridge 已就绪';
+      statusEl.className = 'status ok';
+      invokeFire('envInfo');
+    } else {
+      statusEl.textContent = '未发现 JadeView bridge';
+      statusEl.className = 'status warn';
+    }
+  </script>
+</body>
+</html>
