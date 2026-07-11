@@ -133,7 +133,8 @@
           <button class="primary" onclick="invokeFire('envInfo')">读取环境</button>
           <button onclick="invokeFire('fileIconLinux')">文件图标</button>
           <button onclick="invokeFire('storageWriteLinux')">写入 YAML</button>
-          <button onclick="invokeFire('storageReadLinux')">读取 YAML</button>
+          <button onclick="invokeFire('storageReadAllLinux')">读取全部 YAML</button>
+          <button onclick="invokeFire('storageKeysLinux')">读取 YAML keys</button>
           <button onclick="invokeFire('toggleSkipTaskbarLinux')">切换任务栏</button>
           <button onclick="invokeFire('toggleNoActivateLinux')">切换不抢焦点</button>
         </div>
@@ -150,14 +151,31 @@
       </section>
 
       <section>
+        <h2>Linux 拖拽限制</h2>
+        <div class="row">
+          <span>beta.10 原生 drag-drop 订阅可能导致段错误，SDK 已默认禁用；其余诊断不受影响。</span>
+        </div>
+      </section>
+
+      <section>
         <h2>IPC payload 探针</h2>
         <div class="grid">
           <button class="primary" onclick="probeNoPayload()">无 payload</button>
           <button onclick="probeString()">字符串 payload</button>
           <button onclick="probeJsonString()">JSON 字符串 payload</button>
           <button onclick="probeObject()">对象 payload</button>
+          <button onclick="probeArray()">数组 payload</button>
           <button onclick="probeNumber()">数字 payload</button>
+          <button onclick="probeBoolean()">布尔 payload</button>
+          <button onclick="probeNull()">null payload</button>
           <button onclick="probeChannel()">channel 携参</button>
+          <button onclick="probePayloadKB(100)">100KB payload</button>
+          <button onclick="probePayloadKB(512)">512KB payload</button>
+          <button onclick="probePayloadKB(900)">900KB payload</button>
+          <button onclick="probePayloadKB(1000)">1000KB payload</button>
+          <button onclick="probePayloadKB(1023)">1023KB payload</button>
+          <button onclick="probe1MB()">1MB payload</button>
+          <button onclick="probeConcurrent()">10 路并发 invoke</button>
         </div>
       </section>
     </div>
@@ -173,6 +191,7 @@
     const statusEl = document.getElementById('bridge-status');
     let collectingProbes = false;
     let probeRows = [];
+    let probeInvokes = [];
 
     function parseResult(result) {
       if (typeof result === 'string') {
@@ -195,8 +214,10 @@
       if (meta) {
         output.textContent += `\n\ninvoke 状态\n${JSON.stringify(meta, null, 2)}`;
       }
-      if (parsed && parsed.hasPayload && parsed.isLiteralNull) {
+      if (parsed && parsed.hasPayload && parsed.isLiteralNull && !parsed.isExpectedLiteralNull) {
         output.textContent += '\n\n结论：这是带 payload 调用，但 Python 收到 literal null；payload 在原生 bridge 层丢失。';
+      } else if (parsed && parsed.isExpectedLiteralNull && parsed.isLiteralNull) {
+        output.textContent += '\n\n结论：null payload 已按预期到达 Python。';
       } else if (parsed && !parsed.hasPayload && parsed.isLiteralNull) {
         output.textContent += '\n\n结论：这是无 payload 调用，收到 literal null 仅作为 Linux baseline。';
       } else if (parsed && parsed.isEmpty && title.includes('payload')) {
@@ -224,11 +245,16 @@
         const envelope = unwrapEnvelope(result);
         if (!collectingProbes || !channel.startsWith('ipcProbe')) {
           print(envelope.title || channel, envelope.result, { invokePromise: 'resolved' });
+        } else {
+          probeRows.push(envelope);
+          probeInvokes.push({ channel, resolved: true });
         }
         return { ok: true, result: envelope.result };
       } catch (error) {
         if (!collectingProbes || !channel.startsWith('ipcProbe')) {
           print(channel, { waitingForPush: true }, { invokePromise: 'rejected', error: error.message });
+        } else {
+          probeInvokes.push({ channel, resolved: false, error: error.message });
         }
         return { ok: false, error: error.message };
       }
@@ -254,30 +280,97 @@
       return invokeFire('ipcProbe:object', { source: 'linux-demo', kind: 'object', at: Date.now() }, true);
     }
 
+    function probeArray() {
+      return invokeFire('ipcProbe:array', ['linux', 23, true], true);
+    }
+
     function probeNumber() {
       return invokeFire('ipcProbe:number', 2309, true);
+    }
+
+    function probeBoolean() {
+      return invokeFire('ipcProbe:boolean', true, true);
+    }
+
+    function probeNull() {
+      return invokeFire('ipcProbe:null', null, true);
     }
 
     async function probeChannel() {
       await invokeFire('ipcProbe:channel');
     }
 
+    async function invokeForResult(channel, payload) {
+      const raw = await jade.invoke(channel, payload);
+      return unwrapEnvelope(raw).result;
+    }
+
+    function utf8Length(value) {
+      return new TextEncoder().encode(value).length;
+    }
+
+    async function probeLargePayload(label, data) {
+      try {
+        const result = await invokeForResult('ipcProbe:large', {
+          label,
+          data,
+          expectedChars: Array.from(data).length,
+          expectedBytes: utf8Length(data),
+        });
+        print(`大 payload 探针: ${label}`, result, {
+          invokePromise: 'resolved',
+          passed: result.ok,
+        });
+      } catch (error) {
+        print(`大 payload 探针: ${label}`, {}, { invokePromise: 'rejected', error: error.message });
+      }
+    }
+
+    function probePayloadKB(sizeKB) {
+      return probeLargePayload(`${sizeKB}KB ASCII`, 'A'.repeat(sizeKB * 1024));
+    }
+
+    function probe1MB() {
+      return probeLargePayload('1MB UTF-8', '中文🚀'.repeat(104857) + 'ABCDEF');
+    }
+
+    async function probeConcurrent() {
+      try {
+        const calls = Array.from({ length: 10 }, (_, id) =>
+          invokeForResult('ipcProbe:concurrent', { id, text: `并发-${id}-🚀` })
+        );
+        const rows = await Promise.all(calls);
+        print('10 路并发 invoke', rows, {
+          invokePromise: 'resolved',
+          allPassed: rows.length === 10 && rows.every((row, id) => row.ok && row.id === id),
+        });
+      } catch (error) {
+        print('10 路并发 invoke', {}, { invokePromise: 'rejected', error: error.message });
+      }
+    }
+
     async function runAllProbes() {
       collectingProbes = true;
       probeRows = [];
+      probeInvokes = [];
       output.textContent = 'IPC probe summary\n等待后端推送结果...';
 
       await invokeFire('ipcProbe:noPayload');
       await invokeFire('ipcProbe:string', 'hello-linux', true);
       await invokeFire('ipcProbe:jsonString', JSON.stringify({ source: 'linux-demo', at: Date.now() }), true);
       await invokeFire('ipcProbe:object', { source: 'linux-demo', at: Date.now() }, true);
+      await invokeFire('ipcProbe:array', ['linux', 23, true], true);
       await invokeFire('ipcProbe:number', 2309, true);
+      await invokeFire('ipcProbe:boolean', true, true);
+      await invokeFire('ipcProbe:null', null, true);
       await invokeFire('ipcProbe:channel');
 
       window.setTimeout(() => {
         collectingProbes = false;
         print('IPC probe summary', probeRows, {
-          note: 'If invokePromise rejected but rows arrived here, backend execution and ipc.send push work; the invoke return path is broken.',
+          allInvokePromisesResolved: probeInvokes.length === 9 && probeInvokes.every(row => row.resolved),
+          invokePromises: probeInvokes,
+          note: 'beta.10 验收要求：全部 Promise resolved，且各 payload 的 receivedRaw/receivedParsed 与发送值一致。',
         });
       }, 500);
     }

@@ -27,7 +27,7 @@ GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download"
 
 # SDK 适配的 JadeView API/ABI 版本。自动更新只允许在同一 release tag
 # 内更新构建号，不跨 2.2 -> 2.3 这样的兼容性边界。
-DLL_API_VERSION = "2.3.0-beta.9"
+DLL_API_VERSION = "2.3.0-beta.10"
 DLL_VERSION = DLL_API_VERSION
 
 # 构建号（JadeView 2.x 发布包文件名为 vX.Y.Z.<BUILD>）

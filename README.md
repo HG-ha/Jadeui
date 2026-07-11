@@ -29,11 +29,11 @@ JadeUI 是 [JadeView](https://jade.run) 的 Python SDK，让你可以使用 Pyth
 - **全局热键** - 应用在后台也能响应的快捷键 (v2.2.4+)
 - **剪贴板 / 系统信息** - 剪贴板读写、显示器/语言/系统路径 (v2.2.4+)
 - **窗口增强** - 缩放、任务栏进度/闪烁、DevTools、内容保护等 (v2.2.4+)
-- **YAML 存储 / 系统集成** - 持久化存储、开机自启、文件图标、NTP 网络时间 (v2.3.0-beta.9+)
-- **窗口集成增强** - 不进任务栏、不抢焦点、窗口层级、HWND 反查窗口 ID (v2.3.0-beta.9+)
+- **YAML 存储 / 系统集成** - 持久化存储、开机自启、文件图标、NTP 网络时间 (v2.3.0-beta.10+)
+- **窗口集成增强** - 不进任务栏、不抢焦点、窗口层级、HWND 反查窗口 ID (v2.3.0-beta.10+)
 - **打包体积** - 极小的依赖，打包后体积仅有8MB左右
 
-> 本版本对应 JadeView 原生 **v2.3.0-beta.9 (Build 26G01)**。从 2.2.4 升级的变更详见 [docs/UPGRADE_v2.3.0-beta.9.md](docs/UPGRADE_v2.3.0-beta.9.md)。
+> 本版本对应 JadeView 原生 **v2.3.0-beta.10 (Build 26G01)**。从 2.2.4 升级的变更与实机验收结果详见 [docs/UPGRADE_v2.3.0-beta.10.md](docs/UPGRADE_v2.3.0-beta.10.md)。
 
 ## 安装
 
@@ -43,7 +43,7 @@ pip install jadeui
 
 ## JadeView DLL 更新规则
 
-JadeUI SDK 只会在已适配的 JadeView API 版本内自动选择最新构建号。例如 `2.3.0-beta.9.26G01` 可以自动更新到同一 tag 下的后续 build，但不会自动跨到 `2.4` 或其它 release tag。
+JadeUI SDK 只会在已适配的 JadeView API 版本内自动选择最新构建号。例如 `2.3.0-beta.10.26G01` 可以自动更新到同一 tag 下的后续 build，但不会自动跨到 `2.4` 或其它 release tag。
 
 ```bash
 jadeui-download              # 下载当前 SDK 适配版本的最新 build
@@ -104,7 +104,8 @@ app.run()
 | [vue_app](./examples/vue_app) | Vue.js + JadeUI 集成示例 |
 | [dialog_notification_demo](./examples/dialog_notification_demo) | 对话框与桌面通知 (v1.3.0+) |
 | [p3_demo](./examples/p3_demo) | **系统托盘 / 全局热键 / 剪贴板 / 系统信息 / 窗口增强** (v2.2.4+) |
-| [v23_demo](./examples/v23_demo) | **YAML 存储 / 窗口层级 / 文件图标 / NTP / 拖拽事件** (v2.3.0-beta.9+) |
+| [v23_demo](./examples/v23_demo) | **YAML 存储 / 窗口层级 / 文件图标 / NTP / 拖拽事件** (v2.3.0-beta.10+；Linux 拖拽暂禁用) |
+| [linux_demo](./examples/linux_demo) | **Linux 运行时、IPC、YAML 与窗口能力诊断** |
 
 ### 效果预览
 
@@ -138,7 +139,13 @@ python scripts/build.py your_app.py -o your_app
 - **Python**: 3.7+
 - **Python 架构**: Windows 支持 x86 / x64 / arm64；Linux 支持 x64 / arm64。JadeUI 会按 Python 解释器架构下载匹配的 JadeView 原生库。
 
-> Linux 32 位 Python 暂不支持，因为 JadeView v2.3.0-beta.9 未发布 `linux_x86` 原生包。
+> Linux 32 位 Python 暂不支持，因为 JadeView v2.3.0-beta.10 未发布 `linux_x86` 原生包。
+
+### Linux 注意事项
+
+- VMware 等缺少完整 GPU 加速的环境建议设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1` 和 `LIBGL_ALWAYS_SOFTWARE=1`。
+- 单次 `jade.invoke` payload 建议不超过 `1000KB`。实测 `1023KB` 可用，但精确 `1MiB` payload 加上 IPC 封装后会超过 JadeView bridge 的消息上限并被拒绝；更大的数据应使用分片或文件传递。
+- JadeView v2.3.0-beta.10 的 Linux `drag-drop` 原生订阅可能导致段错误，SDK 默认阻止注册该事件以保护进程；Windows 不受影响。
 
 ## 许可证
 

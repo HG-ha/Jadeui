@@ -1,5 +1,5 @@
 r"""
-JadeUI v2.3.0-beta.9 feature demo.
+JadeUI v2.3.0-beta.10 feature demo.
 
 Run:
     .\.venv\Scripts\python.exe examples\v23_demo\app.py
@@ -39,6 +39,7 @@ state: dict[str, Any] = {
     "no_activate": False,
     "level": "normal",
     "drops": [],
+    "drag_drop_supported": not sys.platform.startswith("linux"),
 }
 
 
@@ -53,8 +54,7 @@ def current_window() -> Window:
     return win
 
 
-@ipc.on("windowAction")
-def window_action(_window_id: int, action: str) -> str:
+def window_action_value(action: str) -> str:
     win = current_window()
     if action == "minimize":
         win.minimize()
@@ -63,6 +63,23 @@ def window_action(_window_id: int, action: str) -> str:
     elif action == "close":
         win.close()
     return respond({"ok": True, "action": action})
+
+
+@ipc.on("windowAction")
+def window_action(_window_id: int, action: str) -> str:
+    """Payload-compatible fallback for Windows and existing callers."""
+    return window_action_value(action)
+
+
+for _window_action_name in ("minimize", "maximize", "close"):
+
+    @ipc.on(f"windowAction:{_window_action_name}")
+    def window_action_channel(
+        _window_id: int,
+        _message: str,
+        action: str = _window_action_name,
+    ) -> str:
+        return window_action_value(action)
 
 
 @ipc.on("versionInfo")
@@ -164,7 +181,15 @@ def ntp_now(_window_id: int, message: str) -> str:
 
 @ipc.on("dropEvents")
 def drop_events(_window_id: int, _message: str) -> str:
-    return respond({"events": state["drops"][-8:]})
+    return respond(
+        {
+            "supported": state["drag_drop_supported"],
+            "events": state["drops"][-8:],
+            "note": None
+            if state["drag_drop_supported"]
+            else "JadeView 2.3.0-beta.10 Linux drag-drop is disabled for process safety.",
+        }
+    )
 
 
 @app.on_ready
@@ -176,24 +201,26 @@ def on_ready() -> None:
         title="JadeUI v2.3 Demo",
         width=940,
         height=700,
-        url=f"{server_url}/index.html",
+        url=f"{server_url}/index.html?v={int(time.time())}",
         remove_titlebar=True,
         min_width=760,
         min_height=560,
     )
     state["win"] = win
 
-    @win.on("drag-drop")
-    def on_drag_drop(data: dict[str, Any]) -> None:
-        item = {
-            "type": data.get("type", "drop"),
-            "paths": data.get("paths", data.get("files", [])),
-            "x": data.get("x", 0),
-            "y": data.get("y", 0),
-        }
-        state["drops"].append(item)
-        if win.id is not None:
-            ipc.send(win.id, "dragDropEvent", respond(item))
+    if state["drag_drop_supported"]:
+
+        @win.on("drag-drop")
+        def on_drag_drop(data: dict[str, Any]) -> None:
+            item = {
+                "type": data.get("type", "drop"),
+                "paths": data.get("paths", data.get("files", [])),
+                "x": data.get("x", 0),
+                "y": data.get("y", 0),
+            }
+            state["drops"].append(item)
+            if win.id is not None:
+                ipc.send(win.id, "dragDropEvent", respond(item))
 
     print(f"[ready] JadeUI SDK {__version__}, JadeView {System.jadeview_version()}")
     win.show()
