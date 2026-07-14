@@ -214,12 +214,12 @@
   <header class="titlebar">
     <div class="drag" jade-region-drag>
       <span class="mark"></span>
-      <span class="title">JadeUI v2.3.0-beta.9 Demo</span>
+      <span class="title">JadeUI v2.3.0-beta.10 Demo</span>
     </div>
-    <div class="controls">
-      <button class="control" onclick="windowAction('minimize')" aria-label="最小化">-</button>
-      <button class="control" onclick="windowAction('maximize')" aria-label="最大化">□</button>
-      <button class="control close" onclick="windowAction('close')" aria-label="关闭">x</button>
+    <div class="controls" jade-region-no-drag>
+      <button type="button" class="control" jade-region-no-drag onclick="windowAction('minimize')" aria-label="最小化">-</button>
+      <button type="button" class="control" jade-region-no-drag onclick="windowAction('maximize')" aria-label="最大化">□</button>
+      <button type="button" class="control close" jade-region-no-drag onclick="windowAction('close')" aria-label="关闭">x</button>
     </div>
   </header>
 
@@ -279,7 +279,7 @@
 
       <article class="card">
         <h2>Drag Drop</h2>
-        <div class="drop-zone" id="dropZone">Drop files on this window</div>
+        <div class="drop-zone" id="dropZone">Drop files on this window (Linux beta.10 暂不支持)</div>
         <div class="buttons" style="margin-top:10px">
           <button onclick="call('dropEvents')">读取事件</button>
         </div>
@@ -329,7 +329,12 @@
     }
 
     async function windowAction(action) {
-      await jade.invoke('windowAction', action);
+      try {
+        await jade.invoke(`windowAction:${action}`);
+      } catch (error) {
+        show({ channel: `windowAction:${action}`, error: String(error) });
+        setStatus('error');
+      }
     }
 
     async function loadIcon() {

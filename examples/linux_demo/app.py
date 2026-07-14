@@ -1,14 +1,8 @@
-"""
-Linux / WSLg diagnostic demo for JadeUI v2.3.
-
-This demo intentionally keeps two kinds of IPC calls:
-- stable channel-only calls, used by Linux-compatible feature buttons;
-- payload probe calls, used to verify whether JadeView forwards
-  jade.invoke(channel, payload) correctly on the current runtime.
-"""
+"""Linux desktop diagnostic and JadeView v2.3 IPC regression demo."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -41,6 +35,7 @@ state: dict[str, Any] = {
     "skip_taskbar": False,
     "no_activate": False,
     "level": "normal",
+    "drag_counts": {},
 }
 RESULT_CHANNEL = "linuxDemo:result"
 
@@ -49,10 +44,14 @@ def respond(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def publish(window_id: int, title: str, result: dict[str, Any]) -> str:
+def publish(_window_id: int, title: str, result: dict[str, Any]) -> str:
+    """Return one invoke response through the beta.10 return channel.
+
+    Earlier Linux builds needed an ``ipc.send`` fallback because they rejected
+    invoke Promises. beta.10 fixes that path, and sending a second re-entrant message
+    from inside the handler can race the native bridge.
+    """
     envelope = {"title": title, "result": result}
-    if window_id:
-        ipc.send(window_id, RESULT_CHANNEL, respond(envelope))
     return respond(envelope)
 
 
@@ -121,8 +120,19 @@ def make_probe_result(title: str, message: str, expected: str, has_payload: bool
         "length": len(message),
         "isEmpty": message == "",
         "isLiteralNull": message == "null",
+        "isExpectedLiteralNull": has_payload and expected == "null",
         "note": note,
     }
+
+
+def make_compact_envelope(title: str, result: dict[str, Any]) -> str:
+    """Return a result without broadcasting it back to the page.
+
+    Large-payload and concurrency probes validate the invoke return path itself,
+    so sending an additional copy through ``ipc.send`` would add noise and memory
+    pressure to the measurement.
+    """
+    return respond({"title": title, "result": result})
 
 
 @ipc.on("ipcProbe")
@@ -139,7 +149,10 @@ for _probe_channel, _probe_title, _probe_expected, _has_payload in (
     ("ipcProbe:string", "string payload", "hello-linux", True),
     ("ipcProbe:jsonString", "json string payload", '{"source":"linux-demo",...}', True),
     ("ipcProbe:object", "object payload", '{source:"linux-demo",...}', True),
+    ("ipcProbe:array", "array payload", '["linux", 23, true]', True),
     ("ipcProbe:number", "number payload", "2309", True),
+    ("ipcProbe:boolean", "boolean payload", "true", True),
+    ("ipcProbe:null", "null payload", "null", True),
 ):
 
     @ipc.on(_probe_channel)
@@ -174,8 +187,59 @@ def ipc_probe_channel(window_id: int, _message: str) -> str:
     )
 
 
+@ipc.on("ipcProbe:large")
+def ipc_probe_large(_window_id: int, message: str) -> str:
+    parsed = parse_message(message)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), str):
+        return make_compact_envelope(
+            "IPC probe: large payload",
+            {"ok": False, "error": "Expected an object containing a string data field"},
+        )
+
+    data = parsed["data"]
+    encoded = data.encode("utf-8")
+    expected_chars = parsed.get("expectedChars")
+    expected_bytes = parsed.get("expectedBytes")
+    return make_compact_envelope(
+        "IPC probe: large payload",
+        {
+            "ok": len(data) == expected_chars and len(encoded) == expected_bytes,
+            "label": parsed.get("label"),
+            "expectedChars": expected_chars,
+            "receivedChars": len(data),
+            "expectedBytes": expected_bytes,
+            "receivedBytes": len(encoded),
+            "sha256": hashlib.sha256(encoded).hexdigest(),
+        },
+    )
+
+
+@ipc.on("ipcProbe:concurrent")
+def ipc_probe_concurrent(_window_id: int, message: str) -> str:
+    parsed = parse_message(message)
+    if not isinstance(parsed, dict):
+        return make_compact_envelope(
+            "IPC probe: concurrent",
+            {"ok": False, "error": "Expected an object payload"},
+        )
+    call_id = parsed.get("id")
+    text = parsed.get("text")
+    expected = f"并发-{call_id}-🚀"
+    return make_compact_envelope(
+        "IPC probe: concurrent",
+        {"ok": text == expected, "id": call_id, "received": text, "expected": expected},
+    )
+
+
+@ipc.on("resetDragCounts")
+def reset_drag_counts(window_id: int, _message: str) -> str:
+    state["drag_counts"] = {}
+    return publish(window_id, "拖拽计数已重置", {"counts": {}})
+
+
 @ipc.on("storageWriteLinux")
 def storage_write(window_id: int, _message: str) -> str:
+    print("[storage] yaml_set: calling", flush=True)
     ok = Storage.set(
         "linux_demo",
         "lastRun",
@@ -185,16 +249,24 @@ def storage_write(window_id: int, _message: str) -> str:
             "machine": platform.machine(),
         },
     )
-    return publish(window_id, "写入 YAML", {"ok": bool(ok), "data": Storage.get_all("linux_demo", {})})
+    print(f"[storage] yaml_set: returned {ok!r}", flush=True)
+    return publish(window_id, "写入 YAML", {"ok": bool(ok)})
 
 
-@ipc.on("storageReadLinux")
-def storage_read(window_id: int, _message: str) -> str:
-    return publish(
-        window_id,
-        "读取 YAML",
-        {"data": Storage.get_all("linux_demo", {}), "keys": Storage.keys("linux_demo")},
-    )
+@ipc.on("storageReadAllLinux")
+def storage_read_all(window_id: int, _message: str) -> str:
+    print("[storage] yaml_get_all: calling", flush=True)
+    data = Storage.get_all("linux_demo", {})
+    print(f"[storage] yaml_get_all: returned {type(data).__name__}", flush=True)
+    return publish(window_id, "读取全部 YAML", {"data": data})
+
+
+@ipc.on("storageKeysLinux")
+def storage_keys(window_id: int, _message: str) -> str:
+    print("[storage] yaml_keys: calling", flush=True)
+    keys = Storage.keys("linux_demo")
+    print(f"[storage] yaml_keys: returned {keys!r}", flush=True)
+    return publish(window_id, "读取 YAML keys", {"keys": keys})
 
 
 @ipc.on("fileIconLinux")
@@ -254,12 +326,35 @@ def on_ready() -> None:
         url=f"{server_url}/index.html?v={int(time.time())}",
     )
     state["win"] = win
+
     print(
         f"[ready] Linux demo: JadeUI SDK {__version__}, "
         f"JadeView {System.jadeview_version()}, WebView {System.webview_version()}",
         flush=True,
     )
     win.show()
+
+    def on_drag_drop(data: dict[str, Any]) -> None:
+        phase = str(data.get("type", "unknown"))
+        counts = state.setdefault("drag_counts", {})
+        counts[phase] = int(counts.get(phase, 0)) + 1
+        if phase in {"enter", "drop"} and win.id:
+            ipc.send(
+                win.id,
+                RESULT_CHANNEL,
+                respond(
+                    {
+                        "title": f"拖拽事件: {phase}",
+                        "result": {"phase": phase, "counts": dict(counts), "event": data},
+                    }
+                ),
+            )
+        return None
+
+    # Keep this probe opt-in while diagnosing a native Linux crash triggered by
+    # subscribing to drag-drop. The remaining beta.10 IPC probes can run safely.
+    if os.environ.get("JADEUI_TEST_DRAG_DROP", "").lower() in {"1", "true", "yes", "on"}:
+        win.on("drag-drop", on_drag_drop)
 
 
 app.run()

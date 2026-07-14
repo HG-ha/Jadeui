@@ -22,6 +22,13 @@ def _ipc_debug_enabled() -> bool:
     return os.environ.get("JADEUI_IPC_DEBUG", "").lower() in {"1", "true", "yes", "on"}
 
 
+def _ipc_message_preview(message: str, limit: int = 512) -> str:
+    """Return a bounded log representation for potentially large IPC payloads."""
+    if len(message) <= limit:
+        return message
+    return f"{message[:limit]}... <truncated, chars={len(message)}>"
+
+
 class IPCManager:
     """Manager for inter-process communication
 
@@ -164,21 +171,34 @@ class IPCManager:
         """
         try:
             message_str = message.decode("utf-8") if message else ""
-            logger.debug(
-                f"IPC message received: channel={channel}, window_id={window_id}, message={message_str}"
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "IPC message received: channel=%s, window_id=%s, message=%s",
+                    channel,
+                    window_id,
+                    _ipc_message_preview(message_str),
+                )
             if _ipc_debug_enabled():
                 print(
-                    f"[ipc] <- channel={channel} window_id={window_id} message={message_str}",
+                    f"[ipc] <- channel={channel} window_id={window_id} "
+                    f"message={_ipc_message_preview(message_str)}",
                     flush=True,
                 )
 
             if channel in self._handlers:
                 handler = self._handlers[channel]
                 result = handler(window_id, message_str)
-                logger.debug(f"IPC handler for '{channel}' returned: {result}")
+                if logger.isEnabledFor(logging.DEBUG):
+                    logger.debug(
+                        "IPC handler for '%s' returned: %s",
+                        channel,
+                        _ipc_message_preview(str(result)),
+                    )
                 if _ipc_debug_enabled():
-                    print(f"[ipc] -> channel={channel} result={result}", flush=True)
+                    print(
+                        f"[ipc] -> channel={channel} result={_ipc_message_preview(str(result))}",
+                        flush=True,
+                    )
 
                 # 如果有返回值，使用 jade_text_create 创建文本
                 if result is not None:
