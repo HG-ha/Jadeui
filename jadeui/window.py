@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import ctypes
 import logging
-import os
-import sys
 from json import loads as _json_loads
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
@@ -757,15 +755,6 @@ class Window(EventEmitter):
         """Ensure the native drag-drop handler is registered exactly once."""
         if "drag-drop" in self._registered_jade_events:
             return
-
-        if sys.platform.startswith("linux") and os.environ.get(
-            "JADEUI_ENABLE_UNSAFE_LINUX_DRAG_DROP", ""
-        ).lower() not in {"1", "true", "yes", "on"}:
-            raise NotImplementedError(
-                "JadeView 2.3.0-beta.10 drag-drop is disabled on Linux because "
-                "registering the native event can crash the process. Set "
-                "JADEUI_ENABLE_UNSAFE_LINUX_DRAG_DROP=1 only for isolated testing."
-            )
 
         @FileDropCallback
         def drag_drop_callback(window_id: int, json_data: bytes):

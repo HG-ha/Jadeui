@@ -1,5 +1,5 @@
 r"""
-JadeUI v2.3.0-beta.10 feature demo.
+JadeUI v2.3.0 feature demo.
 
 Run:
     .\.venv\Scripts\python.exe examples\v23_demo\app.py
@@ -39,7 +39,6 @@ state: dict[str, Any] = {
     "no_activate": False,
     "level": "normal",
     "drops": [],
-    "drag_drop_supported": not sys.platform.startswith("linux"),
 }
 
 
@@ -183,11 +182,9 @@ def ntp_now(_window_id: int, message: str) -> str:
 def drop_events(_window_id: int, _message: str) -> str:
     return respond(
         {
-            "supported": state["drag_drop_supported"],
+            "supported": True,
             "events": state["drops"][-8:],
-            "note": None
-            if state["drag_drop_supported"]
-            else "JadeView 2.3.0-beta.10 Linux drag-drop is disabled for process safety.",
+            "note": None,
         }
     )
 
@@ -208,19 +205,17 @@ def on_ready() -> None:
     )
     state["win"] = win
 
-    if state["drag_drop_supported"]:
-
-        @win.on("drag-drop")
-        def on_drag_drop(data: dict[str, Any]) -> None:
-            item = {
-                "type": data.get("type", "drop"),
-                "paths": data.get("paths", data.get("files", [])),
-                "x": data.get("x", 0),
-                "y": data.get("y", 0),
-            }
-            state["drops"].append(item)
-            if win.id is not None:
-                ipc.send(win.id, "dragDropEvent", respond(item))
+    @win.on("drag-drop")
+    def on_drag_drop(data: dict[str, Any]) -> None:
+        item = {
+            "type": data.get("type", "drop"),
+            "paths": data.get("paths", data.get("files", [])),
+            "x": data.get("x", 0),
+            "y": data.get("y", 0),
+        }
+        state["drops"].append(item)
+        if win.id is not None:
+            ipc.send(win.id, "dragDropEvent", respond(item))
 
     print(f"[ready] JadeUI SDK {__version__}, JadeView {System.jadeview_version()}")
     win.show()

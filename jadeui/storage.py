@@ -65,6 +65,29 @@ def _read_json_buffer(fn_name: str, *args: bytes) -> Optional[Any]:
         return text
 
 
+def _read_and_free_str(ptr: Any) -> Optional[str]:
+    """读取原生返回的 char* 字符串并释放其内存。
+
+    JadeView 的 ``yaml_get_str`` 返回 char*（原始字符串），需调用
+    ``jade_text_free`` 释放；绑定层 restype 为 c_void_p，这里拿到整数地址。
+    """
+    if not ptr:
+        return None
+    try:
+        raw = ctypes.cast(ptr, ctypes.c_char_p).value
+        # ptr 非空即视为有效返回：空串应还原为 ""，不能塌陷成 None（那样会与
+        # "键不存在" 混淆，调用方拿到 default 而非真正存储的空字符串）。
+        text = raw.decode("utf-8", "replace") if raw is not None else ""
+    finally:
+        dll = _dll()
+        if dll.has_function("jade_text_free"):
+            try:
+                dll.jade_text_free(ctypes.cast(ptr, ctypes.c_char_p))
+            except Exception as e:  # pragma: no cover - 防御性
+                logger.debug(f"jade_text_free failed: {e}")
+    return text
+
+
 class Storage:
     """YAML-backed key/value storage under JadeView ``data_directory``."""
 
@@ -91,6 +114,32 @@ class Storage:
         """Get a value from ``file_name`` at ``key_path``."""
         value = _read_json_buffer("yaml_get", _b(file_name), _b(key_path))
         return default if value is None else value
+
+    @staticmethod
+    def get_str(file_name: str, key_path: str, default: Any = None) -> Any:
+        """Get a value as a literal string, keeping it a string.
+
+        Pairs with :meth:`set_str`. Unlike :meth:`get`, a value stored as the
+        string ``"123"`` stays the string ``"123"`` instead of being coerced to
+        a number.
+
+        JadeView's ``yaml_get_str`` returns the scalar as a JSON-encoded string
+        (e.g. ``"123"`` with quotes), so we decode one JSON layer to recover the
+        raw value.
+        """
+        dll = _dll()
+        if not dll.has_function("yaml_get_str"):
+            logger.warning("yaml_get_str 不可用，需要 JadeView 2.3+")
+            return default
+        text = _read_and_free_str(dll.yaml_get_str(_b(file_name), _b(key_path)))
+        if text is None:
+            return default
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            return text
+        # get_str 语义上返回字符串；非字符串标量退回原始文本。
+        return parsed if isinstance(parsed, str) else text
 
     @staticmethod
     def get_all(file_name: str, default: Any = None) -> Any:

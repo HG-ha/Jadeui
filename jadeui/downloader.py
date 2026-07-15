@@ -11,7 +11,6 @@ import platform
 import re
 import sys
 import sysconfig
-import tarfile
 import tempfile
 import urllib.error
 import urllib.request
@@ -26,12 +25,12 @@ GITHUB_REPO = "JadeViewDocs/JadeView"
 GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download"
 
 # SDK 适配的 JadeView API/ABI 版本。自动更新只允许在同一 release tag
-# 内更新构建号，不跨 2.2 -> 2.3 这样的兼容性边界。
-DLL_API_VERSION = "2.3.0-beta.10"
+# 内更新构建号，不跨 2.3 -> 2.4 这样的兼容性边界。
+DLL_API_VERSION = "2.3.0"
 DLL_VERSION = DLL_API_VERSION
 
 # 构建号（JadeView 2.x 发布包文件名为 vX.Y.Z.<BUILD>）
-DLL_BUILD = "26G01"
+DLL_BUILD = "26G02"
 
 # 兼容旧代码
 VERSION = DLL_VERSION
@@ -41,18 +40,15 @@ def get_platform_tag() -> str:
     """Get the JadeView release platform tag for the current OS.
 
     Returns:
-        ``win`` on Windows or ``linux`` on Linux.
+        ``win`` on Windows.
 
     Raises:
         RuntimeError: If the current OS has no upstream JadeView release asset.
     """
     if sys.platform == "win32":
         return "win"
-    if sys.platform.startswith("linux"):
-        return "linux"
     raise RuntimeError(
-        f"当前平台暂不支持自动下载 JadeView 原生库: {sys.platform}. "
-        "当前 SDK 支持 Windows 与 Linux。"
+        f"当前平台暂不支持自动下载 JadeView 原生库: {sys.platform}. 当前 SDK 仅支持 Windows。"
     )
 
 
@@ -61,8 +57,6 @@ def get_supported_architectures(platform_tag: Optional[str] = None) -> Tuple[str
     platform_tag = platform_tag or get_platform_tag()
     if platform_tag == "win":
         return ("x86", "x64", "arm64")
-    if platform_tag == "linux":
-        return ("x64", "arm64")
     raise RuntimeError(f"不支持的平台标识: {platform_tag}")
 
 
@@ -119,8 +113,6 @@ def get_archive_extension(platform_tag: Optional[str] = None) -> str:
     platform_tag = platform_tag or get_platform_tag()
     if platform_tag == "win":
         return "zip"
-    if platform_tag == "linux":
-        return "tar.gz"
     raise RuntimeError(f"不支持的平台标识: {platform_tag}")
 
 
@@ -128,11 +120,10 @@ def get_dll_filename(arch: str, platform_tag: Optional[str] = None) -> str:
     """Get the native library filename for the platform and architecture.
 
     JadeView 2.x: 取消 static/dynamic 之分，文件名为 ``JadeView_{arch}.dll``。
-    Linux 发布包内文件名为 ``libJadeView.so``。
 
     Args:
         arch: 'x64', 'x86', or 'arm64'
-        platform_tag: 'win' or 'linux'
+        platform_tag: 'win'
 
     Returns:
         Native library filename
@@ -141,13 +132,11 @@ def get_dll_filename(arch: str, platform_tag: Optional[str] = None) -> str:
     validate_platform_arch(platform_tag, arch)
     if platform_tag == "win":
         return f"JadeView_{arch}.dll"
-    if platform_tag == "linux":
-        return "libJadeView.so"
     raise RuntimeError(f"不支持的平台标识: {platform_tag}")
 
 
 def _build_sort_key(build: str) -> List[object]:
-    """Natural sort key for build identifiers such as ``26G01``."""
+    """Natural sort key for build identifiers such as ``26G02``."""
     parts = re.split(r"(\d+)", build)
     return [int(part) if part.isdigit() else part for part in parts if part]
 
@@ -213,10 +202,10 @@ def get_download_url(
     """Get the download URL for a specific version and architecture
 
     Args:
-        version: Version string (e.g., '2.2.4')
+        version: Version string (e.g., '2.3.0')
         arch: 'x64', 'x86', or 'arm64'
-        build: Build identifier (e.g., '26F01')
-        platform_tag: 'win' or 'linux'
+        build: Build identifier (e.g., '26G02')
+        platform_tag: 'win'
 
     Returns:
         Download URL
@@ -486,22 +475,6 @@ def download_dll(
                 else:
                     # 回退：找不到精确文件名时整包解压
                     zip_ref.extractall(target_dir)
-        elif platform_tag == "linux":
-            with tarfile.open(tmp_path, "r:gz") as tar_ref:
-                lib_member = None
-                for member in tar_ref.getmembers():
-                    if member.name.replace("\\", "/").split("/")[-1] == dll_name:
-                        lib_member = member
-                        break
-
-                if lib_member is None:
-                    raise RuntimeError(f"压缩包内未找到原生库文件: {dll_name}")
-
-                src = tar_ref.extractfile(lib_member)
-                if src is None:
-                    raise RuntimeError(f"无法读取压缩包内文件: {lib_member.name}")
-                (target_dir / dll_name).write_bytes(src.read())
-                os.chmod(target_dir / dll_name, 0o755)
         else:
             raise RuntimeError(f"不支持的平台标识: {platform_tag}")
 
@@ -509,8 +482,6 @@ def download_dll(
 
     except zipfile.BadZipFile:
         raise RuntimeError("下载的文件不是有效的 ZIP 文件")
-    except tarfile.TarError as e:
-        raise RuntimeError(f"下载的文件不是有效的 tar.gz 文件: {e}")
     finally:
         # Clean up temp file
         if tmp_path and os.path.exists(tmp_path):

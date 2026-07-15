@@ -77,7 +77,7 @@ from .system import System
 from .tray import Tray
 from .window import Backdrop, Theme, Window
 
-__version__ = "2.3.0b10"
+__version__ = "2.3.0"
 __author__ = "JadeView Team"
 __license__ = "MIT"
 

@@ -117,7 +117,7 @@ def rgba_to_hex(color: object) -> Optional[bytes]:
 class WebViewWindowOptions(ctypes.Structure):
     """WebView window configuration options
 
-    字段顺序与 JadeView 2.3.0-beta.10 原生头文件 ``WebViewWindowOptions`` 完全一致。
+    字段顺序与 JadeView 2.3.0 原生头文件 ``WebViewWindowOptions`` 完全一致。
 
     与 1.x 的破坏性变更:
         - ``remove_titlebar`` + ``borderless`` 合并为单一 ``frame_style``
