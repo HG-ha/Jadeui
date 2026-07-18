@@ -1,6 +1,6 @@
 [project]
 name = "jadeui"
-version = "2.3.0"
+version = "2.3.1"
 description = "Python SDK for JadeView - Create desktop applications with WebView"
 readme = "README.md"
 license = {text = "MIT"}
@@ -59,10 +59,21 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["jadeui"]
-# artifacts 用于包含非 Python 文件（原生 DLL）
-# 只包含运行时原生库，排除 .pdb/.lib/.exp 调试和链接文件
+# artifacts: 包内非 .py 资源（.py 已由 packages 收录，勿再 force-include 整个目录）
 artifacts = [
     "jadeui/dll/**/*.dll",
+    "jadeui/scaffolds/**/*.md",
+    "jadeui/scaffolds/**/.gitignore",
+    "jadeui/scaffolds/**/pyproject.toml",
+    "jadeui/scaffolds/**/*.html",
+    "jadeui/scaffolds/**/*.json",
+    "jadeui/scaffolds/**/*.js",
+    "jadeui/scaffolds/**/*.jsx",
+    "jadeui/scaffolds/**/*.vue",
+    "jadeui/scaffolds/**/*.css",
+    "jadeui/scaffolds/**/*.svg",
+    "jadeui/scaffolds/**/*.png",
+    "jadeui/scaffolds/**/*.ico",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -72,9 +83,6 @@ include = [
     "README.md",
     "LICENSE",
 ]
-
-[tool.hatch.build.targets.wheel.force-include]
-"jadeui/scaffolds" = "jadeui/scaffolds"
 
 [tool.ruff]
 line-length = 100
