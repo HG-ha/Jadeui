@@ -78,7 +78,7 @@ from .system import CLEAR_DATA_CONFIRM_TOKEN, System
 from .tray import Tray
 from .window import Backdrop, Theme, Window
 
-__version__ = "2.3.1"
+__version__ = "2.3.2"
 __author__ = "JadeView Team"
 __license__ = "MIT"
 

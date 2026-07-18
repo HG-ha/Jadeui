@@ -19,7 +19,8 @@ Output:
     └── jadeui-x.x.x.tar.gz                   (source)
 """
 
-import re
+from __future__ import annotations
+
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Tuple
 
 # Project root directory
 ROOT_DIR = Path(__file__).parent.parent
@@ -35,54 +37,43 @@ JADEUI_DIR = ROOT_DIR / "jadeui"
 DLL_DIR = JADEUI_DIR / "dll"
 DIST_DIR = ROOT_DIR / "dist"
 
-# GitHub config
-GITHUB_REPO = "JadeViewDocs/library"
-GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download"
+# Allow importing local package metadata / download helpers
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
-# 链接类型: "static" (推荐) 或 "dynamic"
-LINK_TYPE = "static"
-
-
-def get_dll_version() -> str:
-    """Read DLL_VERSION from jadeui/downloader.py"""
-    downloader_path = JADEUI_DIR / "downloader.py"
-    content = downloader_path.read_text(encoding="utf-8")
-    match = re.search(r'DLL_VERSION\s*=\s*"([^"]+)"', content)
-    if match:
-        return match.group(1)
-    raise RuntimeError("Cannot read DLL_VERSION from jadeui/downloader.py")
+from jadeui.downloader import (  # noqa: E402
+    DLL_API_VERSION,
+    DLL_BUILD,
+    GITHUB_REPO,
+    get_asset_name,
+    get_dist_dir_name,
+    get_dll_filename,
+    get_download_url,
+    get_latest_build,
+)
 
 
-def get_dist_dir_name(arch: str, version: str) -> str:
-    """Get distribution directory name"""
-    return f"JadeView_win_{arch}_{LINK_TYPE}_v{version}"
+def get_dll_version_and_build() -> Tuple[str, str]:
+    """Read adapted DLL API version and preferred build from downloader."""
+    version = DLL_API_VERSION
+    try:
+        build = get_latest_build(version, "x64", "win")
+    except Exception:
+        build = DLL_BUILD
+    return version, build
 
 
-def get_dll_filename(arch: str) -> str:
-    """Get DLL filename for architecture"""
-    return f"JadeView_{arch}_{LINK_TYPE}.dll"
+def download_dll(arch: str, version: str, build: str) -> bool:
+    """Download DLL from GitHub for one architecture."""
+    asset_name = get_asset_name(version, arch, build, "win")
+    url = get_download_url(version, arch, build, "win")
+    target_dir = ROOT_DIR / get_dist_dir_name(arch, version, build, "win")
+    dll_name = get_dll_filename(arch, "win")
 
-
-def download_dll(arch: str, version: str) -> bool:
-    """Download DLL from GitHub
-
-    Args:
-        arch: 'x64', 'x86', or 'arm64'
-        version: DLL version
-
-    Returns:
-        True if successful
-    """
-    zip_name = f"JadeView_win_{arch}_{LINK_TYPE}_v{version}.zip"
-    url = f"{GITHUB_RELEASE_URL}/v{version}/{zip_name}"
-    target_dir = ROOT_DIR / get_dist_dir_name(arch, version)
-    dll_name = get_dll_filename(arch)
-
-    print(f"[*] Downloading {arch} ({LINK_TYPE}) DLL (v{version})...")
+    print(f"[*] Downloading {arch} DLL (v{version}.{build})...")
     print(f"    URL: {url}")
 
     try:
-        # Download to temp file
         with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
             tmp_path = Path(tmp_file.name)
 
@@ -105,9 +96,8 @@ def download_dll(arch: str, version: str) -> bool:
                         bar = "#" * int(percent // 5) + "-" * (20 - int(percent // 5))
                         print(f"\r    [{bar}] {percent:.1f}%", end="", flush=True)
 
-                print()  # newline
+                print()
 
-        # Extract to temp directory first
         temp_extract = ROOT_DIR / f"temp_extract_{arch}"
         print("[*] Extracting...")
 
@@ -117,21 +107,24 @@ def download_dll(arch: str, version: str) -> bool:
         with zipfile.ZipFile(tmp_path, "r") as zip_ref:
             zip_ref.extractall(temp_extract)
 
-        # Cleanup zip file
         tmp_path.unlink()
 
-        # Find DLL file in extracted contents
         dll_file = None
         for path in temp_extract.rglob(dll_name):
             dll_file = path
             break
 
         if not dll_file:
+            # Fallback: any JadeView_*.dll
+            for path in temp_extract.rglob("JadeView_*.dll"):
+                dll_file = path
+                break
+
+        if not dll_file:
             print(f"[ERROR] DLL not found in archive: {dll_name}")
             shutil.rmtree(temp_extract)
             return False
 
-        # Copy DLL directory contents to target
         source_dir = dll_file.parent
         if target_dir.exists():
             shutil.rmtree(target_dir)
@@ -143,7 +136,6 @@ def download_dll(arch: str, version: str) -> bool:
             elif item.is_dir():
                 shutil.copytree(item, target_dir / item.name)
 
-        # Cleanup temp extract directory
         shutil.rmtree(temp_extract)
 
         print(f"[OK] {arch} DLL downloaded to {target_dir}")
@@ -151,6 +143,7 @@ def download_dll(arch: str, version: str) -> bool:
 
     except urllib.error.HTTPError as e:
         print(f"\n[ERROR] Download failed: HTTP {e.code} - {e.reason}")
+        print(f"    Asset: {asset_name}")
         return False
     except urllib.error.URLError as e:
         print(f"\n[ERROR] Network error: {e.reason}")
@@ -160,23 +153,23 @@ def download_dll(arch: str, version: str) -> bool:
         return False
 
 
-def get_arch_config(version: str) -> dict:
-    """Get architecture config with version"""
+def get_arch_config(version: str, build: str) -> dict:
+    """Get architecture config with version/build."""
     return {
         "x64": {
-            "src_dir": get_dist_dir_name("x64", version),
+            "src_dir": get_dist_dir_name("x64", version, build, "win"),
             "wheel_tag": "win_amd64",
-            "dll_name": get_dll_filename("x64"),
+            "dll_name": get_dll_filename("x64", "win"),
         },
         "x86": {
-            "src_dir": get_dist_dir_name("x86", version),
+            "src_dir": get_dist_dir_name("x86", version, build, "win"),
             "wheel_tag": "win32",
-            "dll_name": get_dll_filename("x86"),
+            "dll_name": get_dll_filename("x86", "win"),
         },
         "arm64": {
-            "src_dir": get_dist_dir_name("arm64", version),
+            "src_dir": get_dist_dir_name("arm64", version, build, "win"),
             "wheel_tag": "win_arm64",
-            "dll_name": get_dll_filename("arm64"),
+            "dll_name": get_dll_filename("arm64", "win"),
         },
     }
 
@@ -185,54 +178,38 @@ def clean():
     """Clean build directories"""
     print("[*] Cleaning build directories...")
 
-    # Clean dll directory
     if DLL_DIR.exists():
         shutil.rmtree(DLL_DIR)
 
-    # Clean dist directory
     if DIST_DIR.exists():
         shutil.rmtree(DIST_DIR)
 
-    # Clean build directory
     build_dir = ROOT_DIR / "build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
 
-    # Clean egg-info
     for p in ROOT_DIR.glob("*.egg-info"):
         shutil.rmtree(p)
 
 
-def prepare_dll(arch: str, version: str) -> bool:
-    """Prepare DLL files
-
-    Args:
-        arch: 'x64', 'x86', or 'arm64'
-        version: DLL version
-
-    Returns:
-        True if successful
-    """
-    config = get_arch_config(version)[arch]
+def prepare_dll(arch: str, version: str, build: str) -> bool:
+    """Copy downloaded DLL tree into jadeui/dll for wheel packaging."""
+    config = get_arch_config(version, build)[arch]
     src_dir = ROOT_DIR / config["src_dir"]
 
     if not src_dir.exists():
         print(f"[WARN] Not found: {src_dir}")
-        print(f"       Please download and extract {config['src_dir']}.zip first")
         return False
 
-    # Create target directory
     target_dir = DLL_DIR / config["src_dir"]
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy all files
     for src_file in src_dir.iterdir():
         dst_file = target_dir / src_file.name
         if src_file.is_file():
             shutil.copy2(src_file, dst_file)
             print(f"       Copied: {src_file.name}")
 
-    # Verify DLL exists
     dll_path = target_dir / config["dll_name"]
     if not dll_path.exists():
         print(f"[ERROR] DLL not found: {dll_path}")
@@ -242,28 +219,18 @@ def prepare_dll(arch: str, version: str) -> bool:
     return True
 
 
-def build_wheel(arch: str, version: str) -> bool:
-    """Build wheel for specific architecture
-
-    Args:
-        arch: 'x64', 'x86', or 'arm64'
-        version: DLL version
-
-    Returns:
-        True if successful
-    """
-    config = get_arch_config(version)[arch]
+def build_wheel(arch: str, version: str, build: str) -> bool:
+    """Build wheel for specific architecture."""
+    config = get_arch_config(version, build)[arch]
 
     print(f"\n[*] Building {arch} wheel...")
 
-    # Clean and prepare DLL
     if DLL_DIR.exists():
         shutil.rmtree(DLL_DIR)
 
-    if not prepare_dll(arch, version):
+    if not prepare_dll(arch, version, build):
         return False
 
-    # Build wheel
     try:
         result = subprocess.run(
             [sys.executable, "-m", "build", "--wheel"],
@@ -274,27 +241,22 @@ def build_wheel(arch: str, version: str) -> bool:
 
         if result.returncode != 0:
             print("[ERROR] Build failed:")
-            print(result.stderr)
+            print(result.stderr or result.stdout)
             return False
 
     except FileNotFoundError:
         print("[ERROR] Please install build first: pip install build")
         return False
 
-    # Rename wheel to include platform tag
-    # Only rename 'any' platform wheel (the one just built)
     for whl in DIST_DIR.glob("jadeui-*-any.whl"):
-        # Parse filename
         name = whl.stem
         parts = name.split("-")
 
-        # Replace platform tag
         if len(parts) >= 5:
             parts[-1] = config["wheel_tag"]
             new_name = "-".join(parts) + ".whl"
             new_path = whl.parent / new_name
 
-            # Delete if target exists
             if new_path.exists() and new_path != whl:
                 new_path.unlink()
 
@@ -308,7 +270,6 @@ def build_sdist() -> bool:
     """Build source distribution"""
     print("\n[*] Building source distribution...")
 
-    # Clean DLL directory (source package doesn't include DLL)
     if DLL_DIR.exists():
         shutil.rmtree(DLL_DIR)
 
@@ -322,7 +283,7 @@ def build_sdist() -> bool:
 
         if result.returncode != 0:
             print("[ERROR] Build failed:")
-            print(result.stderr)
+            print(result.stderr or result.stdout)
             return False
 
         print("[OK] Source distribution built")
@@ -339,37 +300,33 @@ def main():
     print("JadeUI Wheel Build Tool")
     print("=" * 50)
 
-    # Get DLL version
     try:
-        dll_version = get_dll_version()
-        print(f"\nDLL Version: v{dll_version}")
+        dll_version, dll_build = get_dll_version_and_build()
+        print(f"\nDLL Version: v{dll_version}.{dll_build}")
     except Exception as e:
         print(f"\n[ERROR] {e}")
         return 1
 
-    # Clean first (before downloading DLLs)
     clean()
 
-    # Architectures to build (x86 is optional, uncomment if needed)
-    # 构建的架构列表 (x86 可选，如需支持请取消注释)
     BUILD_ARCHS = ["x64", "arm64"]  # Add "x86" if 32-bit support needed
 
-    # Check or download DLL
-    arch_config = get_arch_config(dll_version)
+    arch_config = get_arch_config(dll_version, dll_build)
     arch_status = {}
 
     for arch in BUILD_ARCHS:
         has_dll = (ROOT_DIR / arch_config[arch]["src_dir"]).exists()
         if not has_dll:
             print(f"\n{arch} DLL not found, downloading...")
-            has_dll = download_dll(arch, dll_version)
+            has_dll = download_dll(arch, dll_version, dll_build)
         arch_status[arch] = has_dll
 
     if not any(arch_status.values()):
         print("\n[ERROR] Cannot obtain DLL files!")
-        print(f"\nPlease download DLL manually (v{dll_version}):")
+        print(f"\nPlease download DLL manually (v{dll_version}.{dll_build}):")
         print(f"  1. Visit https://github.com/{GITHUB_REPO}/releases/tag/v{dll_version}")
-        print(f"  2. Download JadeView_win_x64_{LINK_TYPE}_v{dll_version}.zip etc.")
+        for arch in BUILD_ARCHS:
+            print(f"  2. Download {get_asset_name(dll_version, arch, dll_build, 'win')}")
         print("  3. Extract to project root directory")
         return 1
 
@@ -380,26 +337,21 @@ def main():
         else:
             print(f"  [--] {arch} not found")
 
-    # Ensure dist directory exists
     DIST_DIR.mkdir(exist_ok=True)
 
-    # Build wheels
     success = True
 
     for arch in BUILD_ARCHS:
         if arch_status.get(arch, False):
-            if not build_wheel(arch, dll_version):
+            if not build_wheel(arch, dll_version, dll_build):
                 success = False
 
-    # Build source distribution
     if not build_sdist():
         success = False
 
-    # Clean DLL directory
     if DLL_DIR.exists():
         shutil.rmtree(DLL_DIR)
 
-    # Result
     print("\n" + "=" * 50)
     if success:
         print("[SUCCESS] Build completed!")
