@@ -116,7 +116,7 @@ def _build_parser() -> argparse.ArgumentParser:
   jadeui build --include-data-dir web=web --console
   jadeui build --no-onefile -c 2
 
-默认会在缺少打包器时自动安装（Nuitka 推荐 4.0rc7；PyInstaller 用 pip）。
+默认会在缺少打包器时自动安装（Nuitka>=4.0 / PyInstaller，均来自 PyPI）。
 可用 --no-auto-deps 关闭。
 
 输出名优先级:

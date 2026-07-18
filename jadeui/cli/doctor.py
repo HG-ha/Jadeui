@@ -66,16 +66,16 @@ def run_doctor(_args: argparse.Namespace) -> int:
         blocking += 1
 
     # Nuitka
-    from .build import NUITKA_INSTALL_CMD, check_nuitka
+    from .build import NUITKA_INSTALL_CMD, _nuitka_major, check_nuitka
 
     ok, ver = check_nuitka()
     if ok:
         note = ""
-        if not (ver.startswith("4.") or ver.startswith("5.")):
-            note = "（建议升级到 4.x 以改善 onefile 兼容性）"
+        if (_nuitka_major(ver) or 0) < 4:
+            note = "（建议升级到 >=4.0，onefile 才不依赖目标机 VC++ 运行时）"
         _ok(f"Nuitka: {ver}{note}")
     else:
-        _warn("未安装 Nuitka（jadeui build 默认会自动安装 4.0rc7）")
+        _warn("未安装 Nuitka（jadeui build 默认会自动安装 nuitka>=4.0）")
         print(f"       也可手动: {NUITKA_INSTALL_CMD}")
 
     # PyInstaller

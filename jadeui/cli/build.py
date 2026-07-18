@@ -9,9 +9,30 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-NUITKA_WHEEL_URL = "https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip"
-NUITKA_INSTALL_CMD = f"pip install {NUITKA_WHEEL_URL}"
+# Nuitka 4.0+ 已在正式版修复 onefile 缺 VCRUNTIME140 的问题（#3706）
+NUITKA_PIP_SPEC = "nuitka>=4.0"
+NUITKA_INSTALL_CMD = f'pip install "{NUITKA_PIP_SPEC}"'
 PYINSTALLER_INSTALL_CMD = "pip install pyinstaller"
+
+
+def _nuitka_major(version_line: Optional[str]) -> Optional[int]:
+    """Parse major version from ``nuitka --version`` first line (e.g. ``4.1.3``)."""
+    if not version_line:
+        return None
+    token = version_line.strip().split()[0]
+    # Accept 4.1.3 / 4.0rc7 / 4.0.0.post1
+    major = ""
+    for ch in token:
+        if ch.isdigit():
+            major += ch
+        elif ch == "." and major:
+            break
+        else:
+            break
+    try:
+        return int(major) if major else None
+    except ValueError:
+        return None
 
 
 def check_nuitka() -> Tuple[bool, Optional[str]]:
@@ -51,7 +72,7 @@ def _pip_install(*packages: str) -> bool:
 
 
 def ensure_nuitka(*, auto_install: bool = True) -> Tuple[bool, Optional[str]]:
-    """Ensure Nuitka is available; auto-install recommended 4.0rc7 when missing."""
+    """Ensure Nuitka >= 4.0 is available; auto-install from PyPI when missing."""
     ok, ver = check_nuitka()
     if ok:
         return True, ver
@@ -60,9 +81,9 @@ def ensure_nuitka(*, auto_install: bool = True) -> Tuple[bool, Optional[str]]:
         print(f"  安装: {NUITKA_INSTALL_CMD}")
         return False, None
 
-    print("未检测到 Nuitka，正在自动安装推荐版本 4.0rc7 …")
-    print("（onefile 模式无需目标机 VC++ 运行时）")
-    if not _pip_install(NUITKA_WHEEL_URL):
+    print(f"未检测到 Nuitka，正在自动安装 {NUITKA_PIP_SPEC} …")
+    print("（Nuitka 4.0+ 已修复 onefile 在纯净 Windows 上缺 VC++ 运行时的问题）")
+    if not _pip_install(NUITKA_PIP_SPEC):
         print("错误: Nuitka 自动安装失败")
         print(f"  请手动执行: {NUITKA_INSTALL_CMD}")
         return False, None
@@ -228,19 +249,19 @@ def build_nuitka(
     if not nuitka_installed:
         return 1
 
-    is_4x = nuitka_version and (nuitka_version.startswith("4.") or nuitka_version.startswith("5."))
-    if not is_4x and onefile:
-        print(f"提示: 当前 Nuitka 版本 ({nuitka_version})")
-        print("  onefile 模式可能需要目标系统安装 VC++ 运行时")
+    major = _nuitka_major(nuitka_version)
+    if onefile and (major is None or major < 4):
+        print(f"提示: 当前 Nuitka 版本 ({nuitka_version}) 低于 4.0")
+        print("  onefile 在纯净 Windows 上可能缺少 VCRUNTIME140.dll")
         if auto_install_deps:
-            print("  正在尝试升级到推荐的 4.0rc7 …")
-            if _pip_install(NUITKA_WHEEL_URL):
+            print(f"  正在升级到 {NUITKA_PIP_SPEC} …")
+            if _pip_install("--upgrade", NUITKA_PIP_SPEC):
                 ok, ver = check_nuitka()
-                if ok:
+                if ok and (_nuitka_major(ver) or 0) >= 4:
                     nuitka_version = ver
                     print(f"已升级 Nuitka: {nuitka_version}")
                 else:
-                    print(f"  升级后检测失败，请手动执行: {NUITKA_INSTALL_CMD}")
+                    print(f"  升级后仍不足 4.0，请手动执行: {NUITKA_INSTALL_CMD}")
             else:
                 print(f"  升级失败，请手动执行: {NUITKA_INSTALL_CMD}")
         else:

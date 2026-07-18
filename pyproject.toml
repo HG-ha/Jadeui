@@ -35,7 +35,7 @@ dev = [
     "mypy>=1.0",
     "build>=1.0",
     "imageio",
-    # Nuitka：jadeui build 默认会自动安装 4.0rc7（onefile 无需 vcruntime）
+    # Nuitka：jadeui build 默认会自动安装 nuitka>=4.0（正式版已修复 onefile VC++ 问题）
 ]
 pyinstaller = [
     "pyinstaller>=6.0",
