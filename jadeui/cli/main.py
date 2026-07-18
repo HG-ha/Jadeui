@@ -116,6 +116,9 @@ def _build_parser() -> argparse.ArgumentParser:
   jadeui build --include-data-dir web=web --console
   jadeui build --no-onefile -c 2
 
+默认会在缺少打包器时自动安装（Nuitka 推荐 4.0rc7；PyInstaller 用 pip）。
+可用 --no-auto-deps 关闭。
+
 输出名优先级:
   -o → tool.jadeui.output / tool.jadeui.name → project.name → 源文件名
         """,
@@ -172,6 +175,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-onefile",
         action="store_true",
         help="打包为目录而非单文件",
+    )
+    p_build.add_argument(
+        "--no-auto-deps",
+        action="store_true",
+        help="禁止自动安装缺失的打包器（Nuitka / PyInstaller）",
     )
 
     # ---- japk ----

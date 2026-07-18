@@ -174,15 +174,11 @@ Window(title="My App").run(japk="dist/app.japk")
 
 ## 打包发布（宿主 exe）
 
-默认使用 **Nuitka** 将 Python 宿主打包为独立可执行文件；也可用 PyInstaller：
+默认使用 **Nuitka** 将 Python 宿主打包为独立可执行文件；也可用 PyInstaller。  
+缺少打包器时会**自动安装**（Nuitka 推荐 4.0rc7；可用 `--no-auto-deps` 关闭）：
 
 ```bash
-# Nuitka（推荐；onefile 建议使用 4.0rc7）
-# pip install https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip
 jadeui build app.py -o your_app
-
-# 可选 PyInstaller
-pip install jadeui[pyinstaller]
 jadeui build app.py -o your_app --packager pyinstaller
 ```
 

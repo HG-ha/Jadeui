@@ -35,8 +35,7 @@ dev = [
     "mypy>=1.0",
     "build>=1.0",
     "imageio",
-    # nuitka 需要手动安装 4.0rc7 版本以支持 onefile 模式无需 vcruntime:
-    # pip install https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip
+    # Nuitka：jadeui build 默认会自动安装 4.0rc7（onefile 无需 vcruntime）
 ]
 pyinstaller = [
     "pyinstaller>=6.0",

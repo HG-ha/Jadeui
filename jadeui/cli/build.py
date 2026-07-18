@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-NUITKA_INSTALL_CMD = (
-    "pip install https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip"
-)
+NUITKA_WHEEL_URL = "https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip"
+NUITKA_INSTALL_CMD = f"pip install {NUITKA_WHEEL_URL}"
+PYINSTALLER_INSTALL_CMD = "pip install pyinstaller"
 
 
 def check_nuitka() -> Tuple[bool, Optional[str]]:
@@ -41,6 +41,63 @@ def check_pyinstaller() -> Tuple[bool, Optional[str]]:
         return False, None
     except Exception:
         return False, None
+
+
+def _pip_install(*packages: str) -> bool:
+    cmd = [sys.executable, "-m", "pip", "install", *packages]
+    print("执行:", " ".join(cmd))
+    code = subprocess.call(cmd)
+    return code == 0
+
+
+def ensure_nuitka(*, auto_install: bool = True) -> Tuple[bool, Optional[str]]:
+    """Ensure Nuitka is available; auto-install recommended 4.0rc7 when missing."""
+    ok, ver = check_nuitka()
+    if ok:
+        return True, ver
+    if not auto_install:
+        print("错误: 未安装 Nuitka")
+        print(f"  安装: {NUITKA_INSTALL_CMD}")
+        return False, None
+
+    print("未检测到 Nuitka，正在自动安装推荐版本 4.0rc7 …")
+    print("（onefile 模式无需目标机 VC++ 运行时）")
+    if not _pip_install(NUITKA_WHEEL_URL):
+        print("错误: Nuitka 自动安装失败")
+        print(f"  请手动执行: {NUITKA_INSTALL_CMD}")
+        return False, None
+
+    ok, ver = check_nuitka()
+    if not ok:
+        print("错误: Nuitka 安装后仍不可用，请检查当前 Python 环境")
+        return False, None
+    print(f"已安装 Nuitka: {ver}")
+    return True, ver
+
+
+def ensure_pyinstaller(*, auto_install: bool = True) -> Tuple[bool, Optional[str]]:
+    """Ensure PyInstaller is available; auto-install when missing."""
+    ok, ver = check_pyinstaller()
+    if ok:
+        return True, ver
+    if not auto_install:
+        print("错误: 未安装 PyInstaller")
+        print(f"  安装: {PYINSTALLER_INSTALL_CMD}")
+        print("  # 或: pip install jadeui[pyinstaller]")
+        return False, None
+
+    print("未检测到 PyInstaller，正在自动安装 …")
+    if not _pip_install("pyinstaller"):
+        print("错误: PyInstaller 自动安装失败")
+        print(f"  请手动执行: {PYINSTALLER_INSTALL_CMD}")
+        return False, None
+
+    ok, ver = check_pyinstaller()
+    if not ok:
+        print("错误: PyInstaller 安装后仍不可用，请检查当前 Python 环境")
+        return False, None
+    print(f"已安装 PyInstaller: {ver}")
+    return True, ver
 
 
 def get_jadeui_dll_path() -> Optional[Path]:
@@ -160,28 +217,34 @@ def build_nuitka(
     include_jadeui_dll: bool = True,
     compression_level: int = 1,
     onefile: bool = True,
+    auto_install_deps: bool = True,
 ) -> int:
     source_path = Path(source_file)
     if not source_path.exists():
         print(f"错误: 源文件不存在: {source_file}")
         return 1
 
-    nuitka_installed, nuitka_version = check_nuitka()
+    nuitka_installed, nuitka_version = ensure_nuitka(auto_install=auto_install_deps)
     if not nuitka_installed:
-        print("错误: 未安装 Nuitka")
-        print()
-        print("请先安装 Nuitka 4.0rc7 (推荐，onefile 模式无需 VC++ 运行时):")
-        print(f"  {NUITKA_INSTALL_CMD}")
-        print()
-        print("或安装 PyPI 稳定版:")
-        print("  pip install nuitka")
         return 1
 
     is_4x = nuitka_version and (nuitka_version.startswith("4.") or nuitka_version.startswith("5."))
     if not is_4x and onefile:
         print(f"提示: 当前 Nuitka 版本 ({nuitka_version})")
         print("  onefile 模式可能需要目标系统安装 VC++ 运行时")
-        print(f"  推荐升级: {NUITKA_INSTALL_CMD}")
+        if auto_install_deps:
+            print("  正在尝试升级到推荐的 4.0rc7 …")
+            if _pip_install(NUITKA_WHEEL_URL):
+                ok, ver = check_nuitka()
+                if ok:
+                    nuitka_version = ver
+                    print(f"已升级 Nuitka: {nuitka_version}")
+                else:
+                    print(f"  升级后检测失败，请手动执行: {NUITKA_INSTALL_CMD}")
+            else:
+                print(f"  升级失败，请手动执行: {NUITKA_INSTALL_CMD}")
+        else:
+            print(f"  推荐升级: {NUITKA_INSTALL_CMD}")
         print()
 
     if output_name is None:
@@ -259,17 +322,15 @@ def build_pyinstaller(
     show_console: bool = False,
     include_jadeui_dll: bool = True,
     onefile: bool = True,
+    auto_install_deps: bool = True,
 ) -> int:
     source_path = Path(source_file)
     if not source_path.exists():
         print(f"错误: 源文件不存在: {source_file}")
         return 1
 
-    installed, version = check_pyinstaller()
+    installed, version = ensure_pyinstaller(auto_install=auto_install_deps)
     if not installed:
-        print("错误: 未安装 PyInstaller")
-        print("  pip install pyinstaller")
-        print("  # 或: pip install jadeui[pyinstaller]")
         return 1
 
     if output_name is None:
@@ -347,6 +408,7 @@ def build(
     include_jadeui_dll: bool = True,
     compression_level: int = 1,
     onefile: bool = True,
+    auto_install_deps: bool = True,
 ) -> int:
     if packager == "pyinstaller":
         return build_pyinstaller(
@@ -359,6 +421,7 @@ def build(
             show_console=show_console,
             include_jadeui_dll=include_jadeui_dll,
             onefile=onefile,
+            auto_install_deps=auto_install_deps,
         )
     return build_nuitka(
         source_file=source_file,
@@ -372,6 +435,7 @@ def build(
         include_jadeui_dll=include_jadeui_dll,
         compression_level=compression_level,
         onefile=onefile,
+        auto_install_deps=auto_install_deps,
     )
 
 
@@ -423,4 +487,5 @@ def run_build(args: argparse.Namespace) -> int:
         include_jadeui_dll=not args.no_jadeui_dll,
         compression_level=args.compress,
         onefile=not args.no_onefile,
+        auto_install_deps=not getattr(args, "no_auto_deps", False),
     )

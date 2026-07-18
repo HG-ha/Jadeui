@@ -75,8 +75,8 @@ def run_doctor(_args: argparse.Namespace) -> int:
             note = "（建议升级到 4.x 以改善 onefile 兼容性）"
         _ok(f"Nuitka: {ver}{note}")
     else:
-        _warn("未安装 Nuitka（jadeui build 默认打包器）")
-        print(f"       安装: {NUITKA_INSTALL_CMD}")
+        _warn("未安装 Nuitka（jadeui build 默认会自动安装 4.0rc7）")
+        print(f"       也可手动: {NUITKA_INSTALL_CMD}")
 
     # PyInstaller
     from .build import check_pyinstaller
@@ -85,8 +85,8 @@ def run_doctor(_args: argparse.Namespace) -> int:
     if ok:
         _ok(f"PyInstaller: {ver}")
     else:
-        _warn("未安装 PyInstaller（可选: jadeui build --packager pyinstaller）")
-        print("       安装: pip install pyinstaller")
+        _warn("未安装 PyInstaller（jadeui build --packager pyinstaller 时会自动安装）")
+        print("       也可手动: pip install pyinstaller")
 
     # MSVC / clang hints
     if sys.platform == "win32":
