@@ -1518,9 +1518,7 @@ class Window(EventEmitter):
             if headers:
                 headers_json = _json_dumps(headers, ensure_ascii=False).encode("utf-8")
             # JadeView 2.x: navigate_to_url(window_id, url, headers_json)
-            self.dll_manager.navigate_to_url(
-                self.id, url.encode("utf-8"), headers_json
-            )
+            self.dll_manager.navigate_to_url(self.id, url.encode("utf-8"), headers_json)
         return self
 
     def navigate(

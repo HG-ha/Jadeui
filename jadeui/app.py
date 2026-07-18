@@ -606,9 +606,7 @@ class JadeUIApp(EventEmitter):
         self.on("window-all-closed", callback)
         return callback
 
-    def on_second_instance(
-        self, callback: Callable[[Any], Any]
-    ) -> Callable[[Any], Any]:
+    def on_second_instance(self, callback: Callable[[Any], Any]) -> Callable[[Any], Any]:
         """Decorator for second-instance event (requires ``single_instance=True``).
 
         Args:

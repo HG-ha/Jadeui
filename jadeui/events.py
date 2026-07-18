@@ -375,7 +375,9 @@ class Events:
     FAVICON_UPDATED = "favicon-updated"  # 图标更新（别名）
     JAVASCRIPT_RESULT = "javascript-result"  # JS执行结果 -> @window.on_js_result
     WEBVIEW_DOWNLOAD_STARTED = "webview-download-started"  # 下载开始，可返回"1"阻止 -> @window.on_download_started (v0.3.1+)
-    WEBVIEW_DOWNLOAD_COMPLETED = "webview-download-completed"  # 下载完成 -> @window.on_download_completed
+    WEBVIEW_DOWNLOAD_COMPLETED = (
+        "webview-download-completed"  # 下载完成 -> @window.on_download_completed
+    )
     POSTMESSAGE_RECEIVED = "postmessage-received"  # 接收 PostMessage 消息 (v1.0.2+)
 
     # ==================== 文件事件 ====================

@@ -64,7 +64,11 @@ def get_jadeui_dll_path() -> Optional[Path]:
     def find_matching_dir(base_path: Path) -> Optional[Path]:
         if not base_path.exists():
             return None
-        for pattern in [f"JadeView_win_{arch}_static_*", f"JadeView_win_{arch}_dynamic_*", f"JadeView_win_{arch}_*"]:
+        for pattern in [
+            f"JadeView_win_{arch}_static_*",
+            f"JadeView_win_{arch}_dynamic_*",
+            f"JadeView_win_{arch}_*",
+        ]:
             matches = list(base_path.glob(pattern))
             if matches:
                 return sorted(matches)[-1]
@@ -173,9 +177,7 @@ def build_nuitka(
         print("  pip install nuitka")
         return 1
 
-    is_4x = nuitka_version and (
-        nuitka_version.startswith("4.") or nuitka_version.startswith("5.")
-    )
+    is_4x = nuitka_version and (nuitka_version.startswith("4.") or nuitka_version.startswith("5."))
     if not is_4x and onefile:
         print(f"提示: 当前 Nuitka 版本 ({nuitka_version})")
         print("  onefile 模式可能需要目标系统安装 VC++ 运行时")

@@ -6,7 +6,6 @@ import argparse
 import sys
 from typing import List, Optional, Sequence
 
-
 _COMMANDS = ("init", "build", "japk", "doctor", "run", "download", "clean")
 
 
@@ -229,8 +228,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "run",
         help="运行当前项目",
         description=(
-            "运行当前目录下的 JadeUI 入口脚本。"
-            "未指定时读 tool.jadeui.entry，否则 app.py。"
+            "运行当前目录下的 JadeUI 入口脚本。未指定时读 tool.jadeui.entry，否则 app.py。"
         ),
         epilog="""
 示例:

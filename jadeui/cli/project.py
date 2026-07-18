@@ -172,7 +172,9 @@ def resolve_output_name(
     return sanitize_output_name(source_stem), "source stem"
 
 
-def resolve_entry(cli_script: Optional[str], meta: ProjectMeta, default: str = "app.py") -> Tuple[str, str]:
+def resolve_entry(
+    cli_script: Optional[str], meta: ProjectMeta, default: str = "app.py"
+) -> Tuple[str, str]:
     if cli_script:
         return cli_script, "CLI"
     if meta.entry:

@@ -8,7 +8,6 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
-
 ASAR_INSTALL_HINT = "npm install -g @electron/asar"
 JADEPACK_URL = "https://jade.run/jadepack"
 JAPK_DOCS_URL = "https://jade.run/docs/api/japk"

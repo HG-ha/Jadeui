@@ -104,9 +104,7 @@ class LocalServer:
             raise ServerError(f"Root path does not exist: {path}")
 
         self._root_path = os.path.abspath(path)
-        is_japk_file = os.path.isfile(self._root_path) and self._root_path.lower().endswith(
-            ".japk"
-        )
+        is_japk_file = os.path.isfile(self._root_path) and self._root_path.lower().endswith(".japk")
         # hot_reload only valid for directory mode per official docs
         effective_hot_reload = bool(hot_reload) and not is_japk_file
 

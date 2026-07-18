@@ -161,9 +161,7 @@ class Menu:
         return dll.jade_menu_item_destroy(menu_id) == 1
 
     @classmethod
-    def _build_items(
-        cls, items: List[MenuItemSpec], parent_menu_id: int = 0
-    ) -> List[int]:
+    def _build_items(cls, items: List[MenuItemSpec], parent_menu_id: int = 0) -> List[int]:
         """在 context-menu 回调内递归构建菜单项，返回该层级的 menu_id 列表。"""
         ids: List[int] = []
         for it in items:
