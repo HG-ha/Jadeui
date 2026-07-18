@@ -68,12 +68,13 @@ from .exceptions import (
 )
 from .hotkey import HotKey
 from .ipc import IPCManager
+from .japk import Japk, JapkError
 from .menu import Menu
 from .notification import Notification
 from .router import Router
 from .server import LocalServer
 from .storage import Storage
-from .system import System
+from .system import CLEAR_DATA_CONFIRM_TOKEN, System
 from .tray import Tray
 from .window import Backdrop, Theme, Window
 
@@ -97,10 +98,14 @@ __all__ = [
     # P3 APIs (JadeView 2.x)
     "Clipboard",
     "System",
+    "CLEAR_DATA_CONFIRM_TOKEN",
     "Storage",
     "HotKey",
     "Tray",
     "Menu",
+    # JAPK
+    "Japk",
+    "JapkError",
     # Constants
     "Theme",
     "Backdrop",

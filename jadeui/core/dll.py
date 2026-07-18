@@ -552,6 +552,11 @@ class DLLManager:
             ],
             i32,
         )
+        # 发布包额外导出的简易编码转换：
+        # int gbk_to_utf8(const char* input, char* output, int output_size);
+        # int utf8_to_gbk(const char* input, char* output, int output_size);
+        self._try_bind("gbk_to_utf8", [cp, cp, i32], i32)
+        self._try_bind("utf8_to_gbk", [cp, cp, i32], i32)
 
         # ---- YAML storage ----
         self._try_bind("yaml_set", [cp, cp, cp], i32)

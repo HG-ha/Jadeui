@@ -41,13 +41,35 @@ JadeUI 是 [JadeView](https://jade.run) 的 Python SDK，让你可以使用 Pyth
 pip install jadeui
 ```
 
+## CLI 快速开始
+
+安装后可使用统一命令行工具 `jadeui`：
+
+```bash
+jadeui init my-app --frontend html   # 也可选 vue / react
+cd my-app
+jadeui doctor                        # 检查 Python / DLL / Nuitka / Node+asar
+jadeui run                           # 开发运行
+jadeui japk                          # 前端打包为明文 app.japk（需 @electron/asar）
+jadeui build                         # 宿主打包为 exe（默认 Nuitka）
+jadeui build --packager pyinstaller  # 可选 PyInstaller
+```
+
+常用子命令：`init` / `run` / `doctor` / `japk` / `build` / `download` / `clean`。
+
+旧入口 `jadeui-download`、`jadeui-clean` 仍然可用。
+
+项目元数据（可选）读 `pyproject.toml`：CLI 显式参数优先，其次 `[tool.jadeui]`，再回退 `[project].name`（例如 `jadeui build` 的默认输出名）。与 uv / conda 等共用同一份 `pyproject.toml` 时互不冲突——JadeUI 只使用 `[tool.jadeui]` 命名空间。
+
 ## JadeView DLL 更新规则
 
 JadeUI SDK 只会在已适配的 JadeView API 版本内自动选择最新构建号。例如 `2.3.0.26G02` 可以自动更新到同一 tag 下的后续 build，但不会自动跨到 `2.4` 或其它 release tag。
 
 ```bash
-jadeui-download              # 下载当前 SDK 适配版本的最新 build
-jadeui-download --build 26G02 # 固定下载指定 build
+jadeui download                 # 下载当前 SDK 适配版本的最新 build
+jadeui download --build 26G02   # 固定下载指定 build
+# 兼容旧命令:
+jadeui-download
 ```
 
 当前按 Python 解释器架构选择上游原生包：
@@ -57,6 +79,14 @@ jadeui-download --build 26G02 # 固定下载指定 build
 跨 minor/major 的原生版本升级（如 `2.2` -> `2.3`）可能包含 ABI/API 变化，必须由 SDK 显式适配后再升级。
 
 ## 快速开始
+
+### CLI 脚手架
+
+```bash
+jadeui init my-app --frontend html
+cd my-app
+jadeui run
+```
 
 ### 最简模式
 
@@ -119,17 +149,44 @@ app.run()
 
 完整文档请访问: https://jade.run/python-sdk
 
-## 打包发布
+## 前端资源包（JAPK）
 
-使用 Nuitka 将应用打包成独立的可执行文件：
+JAPK 打包的是 **HTML/CSS/JS 等前端资源**（不是 Python exe）。官方说明见 [JAPK 文档](https://jade.run/docs/api/japk)。
+
+| 方式 | 工具 | 说明 |
+|------|------|------|
+| 明文 ASAR 兼容包 | `jadeui japk`（底层 `@electron/asar`） | 开发/内部工具，命令行可用 |
+| 混淆 / 签名包 | [JadePack](https://jade.run/jadepack) 桌面客户端 | **生产推荐**（签名包为 AES-256-GCM + Ed25519） |
 
 ```bash
-# 安装开发依赖
-pip install jadeui[dev]
-
-# 打包为单个exe应用
-python scripts/build.py your_app.py -o your_app
+# 需先安装 Node.js，并执行: npm install -g @electron/asar
+jadeui japk                      # 默认 web -> dist/app.japk
+jadeui japk --src web -o dist/app.japk
 ```
+
+运行时可用目录、`.japk` 路径或内存加载：
+
+```python
+from jadeui import Window
+
+Window(title="My App").run(japk="dist/app.japk")
+```
+
+## 打包发布（宿主 exe）
+
+默认使用 **Nuitka** 将 Python 宿主打包为独立可执行文件；也可用 PyInstaller：
+
+```bash
+# Nuitka（推荐；onefile 建议使用 4.0rc7）
+# pip install https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip
+jadeui build app.py -o your_app
+
+# 可选 PyInstaller
+pip install jadeui[pyinstaller]
+jadeui build app.py -o your_app --packager pyinstaller
+```
+
+兼容旧脚本：`python scripts/build.py your_app.py -o your_app`（内部转发到同一实现）。
 
 ## 系统要求
 

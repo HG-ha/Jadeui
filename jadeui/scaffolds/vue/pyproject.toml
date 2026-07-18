@@ -1,0 +1,12 @@
+[project]
+name = "{{APP_NAME}}"
+version = "0.1.0"
+description = "{{TITLE}}"
+requires-python = ">=3.7"
+
+[tool.jadeui]
+entry = "app.py"
+# output = "{{TITLE}}"
+# icon = "web/favicon.png"
+frontend = "web"
+# packager = "nuitka"

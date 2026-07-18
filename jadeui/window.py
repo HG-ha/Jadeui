@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+from json import dumps as _json_dumps
 from json import loads as _json_loads
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
@@ -105,11 +106,15 @@ def _extract_favicon(d: Dict) -> tuple:
 
 
 def _extract_js_result(d: Dict) -> tuple:
-    return (d.get("callbackId"), d.get("result"))
+    # 官方 javascript-result 使用 id；SDK 自封装路径可能带 callbackId
+    return (d.get("id", d.get("callbackId")), d.get("result"))
 
 
 def _extract_download(d: Dict) -> tuple:
-    return (d.get("url", ""), d.get("filename", ""))
+    return (
+        d.get("url", ""),
+        d.get("filename", d.get("fileName", d.get("suggested_filename", ""))),
+    )
 
 
 # Event extractors mapping: event_name -> (extractor, pass_dict_if_no_extractor)
@@ -212,6 +217,9 @@ class Window(EventEmitter):
                 - use_page_icon (bool): Use page favicon as window icon (default: True)
                 - skip_taskbar (bool): Hide from taskbar/Alt-Tab (default: False)
                 - no_activate (bool): Show/click without activating window (default: False)
+                - frame_style (str): "normal" / "no-titlebar" / "borderless" / "title-overlay"
+                - native_borderless (bool): Use ``create_borderless_webview_window``
+                    (historically required for a valid HWND on older builds; default: False)
                 - autoplay (bool): Allow media autoplay (default: False)
                 - disable_right_click (bool): Disable right-click menu (default: True)
                 - user_agent (str): Custom user agent string
@@ -257,6 +265,7 @@ class Window(EventEmitter):
         self._options.setdefault("use_page_icon", True)
         self._options.setdefault("borderless", False)
         self._options.setdefault("frame_style", None)  # JadeView 2.x: 显式覆盖 titlebar/borderless
+        self._options.setdefault("native_borderless", False)
         self._options.setdefault("content_protection", False)
         self._options.setdefault("auto_save_state", False)  # JadeView 2.x: 自动保存窗口状态
         self._options.setdefault("skip_taskbar", False)  # JadeView 2.3: 不进任务栏/Alt-Tab
@@ -334,11 +343,15 @@ class Window(EventEmitter):
         "webview-new-window",  # {"url": "新窗口URL", "frame_name": "_blank"}
         "webview-page-title-updated",  # {"title": "新标题", "window_id": 窗口ID}
         "webview-page-icon-updated",  # JSON对象
+        "webview-page-favicon-updated",  # JadeView 2.x favicon
         "favicon-updated",  # {"favicon": "图标URL"}
         "webview-download-started",  # {"url": "下载URL", ...} 可返回"1"阻止 (v0.3.1+)
+        "webview-download-completed",  # 下载完成 (JadeView 2.x)
         "postmessage-received",  # PostMessage 消息 (v1.0.2+)
         # 其他事件
         "theme-changed",  # {}
+        "window-bounds",  # get_window_bounds 回报
+        "update-window-icon",
         "javascript-result",  # {"callbackId": 回调ID, "result": 执行结果}
     }
 
@@ -537,6 +550,19 @@ class Window(EventEmitter):
         self._register_file_drop_handler(callback)
         return callback
 
+    def on_drag_drop(
+        self, callback: Callable[[Dict[str, Any]], Any]
+    ) -> Callable[[Dict[str, Any]], Any]:
+        """Register a callback for full drag-drop lifecycle (JadeView 2.x).
+
+        Args:
+            callback: ``callback(data)`` where ``data`` has ``type``
+                (``enter``/``over``/``drop``/``leave``), optional ``paths``/``x``/``y``.
+                For ``enter``/``drop``, return True/non-empty to intercept (v2.3+).
+        """
+        self._register_drag_drop_handler(callback)
+        return callback
+
     def on_navigate(
         self, callback: Callable[[str], Union[bool, int, None]]
     ) -> Callable[[str], Union[bool, int, None]]:
@@ -641,6 +667,7 @@ class Window(EventEmitter):
 
         Note:
             Requires JadeView DLL version 0.3.1 or above.
+            原生默认拦截下载；注册本回调后，返回 ``None``/``False``/``0`` 表示允许。
 
         Args:
             callback: Function to call when a download starts.
@@ -657,6 +684,17 @@ class Window(EventEmitter):
                 return False  # Allow download
         """
         self._register_jade_on_event("webview-download-started", callback)
+        return callback
+
+    def on_download_completed(
+        self, callback: Callable[[str, str], Any]
+    ) -> Callable[[str, str], Any]:
+        """Register a callback for download completed events (JadeView 2.x).
+
+        Args:
+            callback: ``callback(url, filename)``
+        """
+        self._register_jade_on_event("webview-download-completed", callback)
         return callback
 
     # ==================== Internal Event Registration ====================
@@ -839,6 +877,10 @@ class Window(EventEmitter):
         web_dir: Optional[str] = None,
         entry: str = "index.html",
         enable_dev_tools: bool = False,
+        japk: Optional[str] = None,
+        japk_public_key: Optional[str] = None,
+        japk_into_memory: bool = False,
+        hot_reload: bool = False,
     ) -> None:
         """Run the window with automatic app initialization
 
@@ -848,8 +890,10 @@ class Window(EventEmitter):
 
         Also registers default IPC handlers for window actions (close, minimize, maximize).
 
+        Priority when resolving content: ``url`` > ``japk`` > ``web_dir`` > auto ``web/``.
+
         Args:
-            url: URL to load (takes precedence over web_dir)
+            url: URL to load (takes precedence over web_dir / japk)
             web_dir: Local web directory path. If provided, automatically starts
                     a local server. Can be:
                     - Absolute path: "C:/myapp/web"
@@ -857,6 +901,10 @@ class Window(EventEmitter):
                     - None: auto-detect "web" folder in caller's directory
             entry: Entry HTML file when using web_dir (default: "index.html")
             enable_dev_tools: Whether to enable developer tools (F12)
+            japk: Path to a ``.japk`` resource package
+            japk_public_key: Optional Ed25519 public key (Base64) for signed packages
+            japk_into_memory: Load JAPK via ``JadeView_load_from_bytes`` then empty path
+            hot_reload: Enable hot reload for directory mode only
 
         Example:
             # Simplest - auto-detect web folder
@@ -866,6 +914,9 @@ class Window(EventEmitter):
             # With explicit web directory
             Window(title="My App").run(web_dir="web")
 
+            # With JAPK package
+            Window(title="My App").run(japk="dist/app.japk")
+
             # With remote URL
             Window(title="My App").run(url="https://example.com")
         """
@@ -874,15 +925,35 @@ class Window(EventEmitter):
 
         from .app import JadeUIApp
         from .ipc import IPCManager
+        from .japk import Japk
         from .server import LocalServer
 
         # 获取调用者的目录
         caller_frame = inspect.stack()[1]
         caller_dir = os.path.dirname(os.path.abspath(caller_frame.filename))
 
-        # 处理 web_dir 和 url
+        # 处理 url / japk / web_dir
         if url:
             self._url = url
+        elif japk is not None:
+            japk_path = japk if os.path.isabs(japk) else os.path.join(caller_dir, japk)
+            # Memory load requires init first; initialize app early when needed.
+            app_early = JadeUIApp.get_instance()
+            if app_early is None:
+                app_early = JadeUIApp()
+            if not app_early._initialized:
+                app_early.initialize(enable_dev_tools=enable_dev_tools)
+
+            use_memory = bool(japk_into_memory or japk_public_key)
+            if use_memory:
+                Japk.load_file(japk_path, public_key=japk_public_key, into_memory=True)
+                server = LocalServer()
+                server_url = server.start("app", from_memory=True)
+                self._url = server_url.rstrip("/") + "/"
+            else:
+                server = LocalServer()
+                server_url = server.start("app", japk=japk_path, hot_reload=False)
+                self._url = server_url.rstrip("/") + "/"
         elif web_dir is not None:
             # 使用指定的 web 目录
             if not os.path.isabs(web_dir):
@@ -890,19 +961,24 @@ class Window(EventEmitter):
             if not os.path.isdir(web_dir):
                 raise ValueError(f"web 目录不存在: {web_dir}")
             server = LocalServer()
-            server_url = server.start("app", web_dir)
-            self._url = f"{server_url}/{entry}"
+            server_url = server.start("app", web_dir, hot_reload=hot_reload)
+            self._url = f"{server_url.rstrip('/')}/{entry}"
         elif self._url is None:
-            # 自动检测 web 目录
+            # 自动检测 web 目录，其次 dist/app.japk
             auto_web_dir = os.path.join(caller_dir, "web")
+            auto_japk = os.path.join(caller_dir, "dist", "app.japk")
             if os.path.isdir(auto_web_dir):
                 server = LocalServer()
-                server_url = server.start("app", auto_web_dir)
-                self._url = f"{server_url}/{entry}"
+                server_url = server.start("app", auto_web_dir, hot_reload=hot_reload)
+                self._url = f"{server_url.rstrip('/')}/{entry}"
+            elif os.path.isfile(auto_japk):
+                server = LocalServer()
+                server_url = server.start("app", japk=auto_japk)
+                self._url = server_url.rstrip("/") + "/"
             else:
                 raise ValueError(
-                    f"未指定 url 或 web_dir，且未在 {caller_dir} 下找到 web 目录。\n"
-                    "请指定 url 或 web_dir 参数，或在脚本同级目录创建 web 文件夹。"
+                    f"未指定 url / japk / web_dir，且未在 {caller_dir} 下找到 web 或 dist/app.japk。\n"
+                    "请指定 url、japk 或 web_dir，或创建 web 目录。"
                 )
 
         # Get or create JadeUIApp instance
@@ -1307,14 +1383,14 @@ class Window(EventEmitter):
 
         Args:
             progress: 进度值 (0-100)
-            state: 进度状态（Windows ITaskbarList3 语义）：
-                0=无进度, 1=不确定, 2=正常, 4=错误(红), 8=暂停(黄)。
-                省略时：progress>0 自动用「正常」(2)，progress<=0 用「无进度」(0)。
+            state: 进度状态（JadeView 官方语义）：
+                ``0``=无进度，``1``=正常，``2``=暂停(黄)，``3``=错误(红)，``4``=不确定。
+                省略时：``progress>0`` 用正常(1)，否则无进度(0)。
         """
         if self.id is not None:
             if state is None:
-                state = 2 if progress > 0 else 0
-            self.dll_manager.set_window_progress(self.id, progress, state)
+                state = 1 if progress > 0 else 0
+            self.dll_manager.set_window_progress(self.id, int(progress), int(state))
         return self
 
     def flash(self, count: int = 1) -> "Window":
@@ -1367,6 +1443,39 @@ class Window(EventEmitter):
             self.dll_manager.jade_print(self.id)
         return self
 
+    def show_about(self) -> "Window":
+        """显示原生关于对话框（JadeView 2.x）。"""
+        if self.id is not None and self.dll_manager.has_function("show_about_dialog"):
+            self.dll_manager.show_about_dialog(self.id)
+        return self
+
+    def register_resource(
+        self,
+        path: str,
+        ttl_seconds: Optional[int] = None,
+        buffer_size: int = 4096,
+    ) -> Optional[str]:
+        """将本地文件注册为归属本窗口的安全资源 URL。
+
+        详见 :meth:`jadeui.System.register_resource`。
+        """
+        from .system import System
+
+        return System.register_resource(
+            path,
+            window_id=int(self.id or 0),
+            ttl_seconds=ttl_seconds,
+            buffer_size=buffer_size,
+        )
+
+    def clear_resources(self) -> int:
+        """清理本窗口已注册的安全资源，返回清理数量。"""
+        from .system import System
+
+        if self.id is None:
+            return 0
+        return System.clear_window_resources(int(self.id))
+
     def set_titlebar_overlay(
         self, height: int = 0, icon_color: str = "", hover_bg: str = ""
     ) -> "Window":
@@ -1388,31 +1497,47 @@ class Window(EventEmitter):
 
     # ==================== WebView Operations ====================
 
-    def load_url(self, url: str) -> "Window":
+    def load_url(
+        self,
+        url: str,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> "Window":
         """Navigate to a URL
 
         Args:
             url: URL to load
+            headers: Optional HTTP request headers (JadeView 2.2+),
+                e.g. ``{"Authorization": "Bearer xxx"}``
 
         Returns:
             Self for chaining
         """
         self._url = url
         if self.id is not None:
+            headers_json = None
+            if headers:
+                headers_json = _json_dumps(headers, ensure_ascii=False).encode("utf-8")
             # JadeView 2.x: navigate_to_url(window_id, url, headers_json)
-            self.dll_manager.navigate_to_url(self.id, url.encode("utf-8"), None)
+            self.dll_manager.navigate_to_url(
+                self.id, url.encode("utf-8"), headers_json
+            )
         return self
 
-    def navigate(self, url: str) -> "Window":
+    def navigate(
+        self,
+        url: str,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> "Window":
         """Navigate to a URL (alias for load_url)
 
         Args:
             url: URL to load
+            headers: Optional HTTP request headers (JadeView 2.2+)
 
         Returns:
             Self for chaining
         """
-        return self.load_url(url)
+        return self.load_url(url, headers=headers)
 
     def execute_js(
         self,
@@ -1678,12 +1803,26 @@ class Window(EventEmitter):
 
         # Create window
         try:
-            self.id = self.dll_manager.create_webview_window(
-                url_bytes,
-                0,  # parent window ID
-                ctypes.byref(window_options),
-                ctypes.byref(settings),
-            )
+            use_native_borderless = bool(self._options.get("native_borderless"))
+            if use_native_borderless and self.dll_manager.has_function(
+                "create_borderless_webview_window"
+            ):
+                # 专用无边框 API：仅接受 url + WebViewSettings（无 WindowOptions）
+                self.id = self.dll_manager.create_borderless_webview_window(
+                    url_bytes,
+                    ctypes.byref(settings),
+                )
+            else:
+                if use_native_borderless:
+                    logger.warning(
+                        "create_borderless_webview_window 不可用，回退 create_webview_window"
+                    )
+                self.id = self.dll_manager.create_webview_window(
+                    url_bytes,
+                    0,  # parent window ID
+                    ctypes.byref(window_options),
+                    ctypes.byref(settings),
+                )
 
             if self.id == 0:
                 raise WindowCreationError("Failed to create window")

@@ -18,19 +18,14 @@ python examples/calculator/app.py
 
 ## 打包
 
-首先安装开发依赖（包含 nuitka）：
+在 `examples/calculator` 目录下执行：
 
 ```bash
-pip install jadeui[dev]
+jadeui build app.py -o calculator
+# 或: jadeui build app.py -o calculator --packager pyinstaller
 ```
 
-然后在 `examples/calculator` 目录下执行：
-
-```bash
-python ../../scripts/build.py app.py -o calculator
-```
-
-脚本会自动包含 `web` 目录和 `web/favicon.png` 图标。
+会自动包含 `web` 目录和 `web/favicon.png` 图标（若存在）。
 
 ## 文件结构
 

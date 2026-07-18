@@ -38,10 +38,14 @@ dev = [
     # nuitka 需要手动安装 4.0rc7 版本以支持 onefile 模式无需 vcruntime:
     # pip install https://github.com/HG-ha/jadeui/raw/main/scripts/nuitka-4.0.rc7.zip
 ]
+pyinstaller = [
+    "pyinstaller>=6.0",
+]
 
 [project.scripts]
-jadeui-download = "jadeui.downloader:cli"
-jadeui-clean = "jadeui.utils:clean_cache"
+jadeui = "jadeui.cli.main:main"
+jadeui-download = "jadeui.cli.main:download_entry"
+jadeui-clean = "jadeui.cli.main:clean_entry"
 
 [project.urls]
 Homepage = "https://jade.run"
@@ -64,9 +68,13 @@ artifacts = [
 [tool.hatch.build.targets.sdist]
 include = [
     "jadeui/**/*.py",
+    "jadeui/scaffolds/**",
     "README.md",
     "LICENSE",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"jadeui/scaffolds" = "jadeui/scaffolds"
 
 [tool.ruff]
 line-length = 100

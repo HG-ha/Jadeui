@@ -121,7 +121,7 @@ class WebViewWindowOptions(ctypes.Structure):
 
     与 1.x 的破坏性变更:
         - ``remove_titlebar`` + ``borderless`` 合并为单一 ``frame_style``
-          ("normal" / "no-titlebar" / "borderless")
+          ("normal" / "no-titlebar" / "borderless" / "title-overlay")
         - ``background_color`` 由 RGBA 结构体改为 ``#RRGGBBAA`` 字符串指针
         - 移除 ``no_center``
         - 新增 ``auto_save_state``
@@ -133,7 +133,8 @@ class WebViewWindowOptions(ctypes.Structure):
         ("width", ctypes.c_int),
         ("height", ctypes.c_int),
         ("resizable", ctypes.c_int),
-        ("frame_style", ctypes.c_char_p),  # normal / no-titlebar / borderless
+        # normal / no-titlebar / borderless / title-overlay
+        ("frame_style", ctypes.c_char_p),
         ("transparent", ctypes.c_int),
         ("background_color", ctypes.c_char_p),  # "#RRGGBBAA"
         ("always_on_top", ctypes.c_int),

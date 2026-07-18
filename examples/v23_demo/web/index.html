@@ -30,65 +30,83 @@
       }
     }
     * { box-sizing: border-box; }
-    body {
+    html, body {
+      height: 100%;
       margin: 0;
-      min-height: 100vh;
+      overflow: hidden;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
       background: var(--bg);
       color: var(--text);
       font-family: "Segoe UI", system-ui, sans-serif;
       font-size: 14px;
     }
+    /* 固定标题栏：不参与滚动，拖拽区整条可用 */
     .titlebar {
-      height: 46px;
+      flex: 0 0 40px;
+      height: 40px;
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      padding: 0 12px;
       border-bottom: 1px solid var(--line);
-      background: color-mix(in srgb, var(--panel) 86%, transparent);
-    }
-    .drag {
-      height: 100%;
-      flex: 1;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 0 18px;
+      background: var(--panel);
       -webkit-app-region: drag;
+      user-select: none;
     }
-    .mark {
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
+    .titlebar-mark {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      margin-right: 8px;
       background: var(--accent);
-      box-shadow: inset -5px -5px 0 rgba(255,255,255,.22);
       flex: 0 0 auto;
     }
-    .title {
-      font-weight: 650;
+    .titlebar-title {
+      flex: 1;
+      font-size: 12px;
+      color: var(--muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .controls {
+    .titlebar-controls {
       display: flex;
       height: 100%;
+      margin-right: -12px;
       -webkit-app-region: no-drag;
     }
-    .control {
+    .titlebar-btn {
       width: 46px;
-      height: 46px;
+      height: 40px;
       border: 0;
       border-radius: 0;
       margin: 0;
+      padding: 0;
       background: transparent;
-      color: var(--text);
-      font-size: 16px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1;
       cursor: pointer;
     }
-    .control:hover { background: var(--button); }
-    .control.close:hover { background: var(--danger); color: white; }
+    .titlebar-btn:hover {
+      background: var(--button);
+      color: var(--text);
+    }
+    .titlebar-btn.close:hover {
+      background: var(--danger);
+      color: #fff;
+    }
+    /* 只有内容区滚动 */
     main {
-      width: min(1120px, calc(100vw - 36px));
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      width: 100%;
+    }
+    .content {
+      width: min(1120px, calc(100% - 36px));
       margin: 0 auto;
       padding: 24px 0 28px;
     }
@@ -202,7 +220,7 @@
       padding: 12px;
     }
     @media (max-width: 860px) {
-      main { width: min(100vw - 24px, 720px); padding-top: 18px; }
+      .content { width: min(100% - 24px, 720px); padding-top: 18px; }
       .top { align-items: start; flex-direction: column; }
       .grid { grid-template-columns: 1fr; }
       .wide { grid-column: span 1; }
@@ -211,22 +229,21 @@
   </style>
 </head>
 <body>
-  <header class="titlebar">
-    <div class="drag" jade-region-drag>
-      <span class="mark"></span>
-      <span class="title">JadeUI v2.3.0 Demo</span>
-    </div>
-    <div class="controls" jade-region-no-drag>
-      <button type="button" class="control" jade-region-no-drag onclick="windowAction('minimize')" aria-label="最小化">-</button>
-      <button type="button" class="control" jade-region-no-drag onclick="windowAction('maximize')" aria-label="最大化">□</button>
-      <button type="button" class="control close" jade-region-no-drag onclick="windowAction('close')" aria-label="关闭">x</button>
+  <header class="titlebar" jade-region-drag>
+    <span class="titlebar-mark"></span>
+    <span class="titlebar-title">JadeUI v2.3 Demo</span>
+    <div class="titlebar-controls" jade-region-no-drag>
+      <button type="button" class="titlebar-btn" onclick="windowAction('minimize')" aria-label="最小化">─</button>
+      <button type="button" class="titlebar-btn" onclick="windowAction('maximize')" aria-label="最大化">□</button>
+      <button type="button" class="titlebar-btn close" onclick="windowAction('close')" aria-label="关闭">✕</button>
     </div>
   </header>
 
   <main>
+    <div class="content">
     <section class="top">
       <div>
-        <h1>v2.3 Native Capabilities</h1>
+        <h1>v2.3 原生能力</h1>
       </div>
       <div class="badge" id="status">ready</div>
     </section>
@@ -279,7 +296,7 @@
 
       <article class="card">
         <h2>Drag Drop</h2>
-        <div class="drop-zone" id="dropZone">Drop files on this window</div>
+        <div class="drop-zone" id="dropZone">把文件拖到窗口任意位置</div>
         <div class="buttons" style="margin-top:10px">
           <button onclick="call('dropEvents')">读取事件</button>
         </div>
@@ -290,6 +307,7 @@
         <pre class="result" id="out">{}</pre>
       </article>
     </section>
+    </div>
   </main>
 
   <script>
@@ -330,9 +348,9 @@
 
     async function windowAction(action) {
       try {
-        await jade.invoke(`windowAction:${action}`);
+        await jade.invoke('windowAction', action);
       } catch (error) {
-        show({ channel: `windowAction:${action}`, error: String(error) });
+        show({ channel: 'windowAction', error: String(error) });
         setStatus('error');
       }
     }

@@ -15,9 +15,10 @@ from typing import Any, Callable, Optional
 from .core import DLLManager, LifecycleManager
 from .core.types import (
     AppReadyCallback,
+    GenericWindowEventCallback,
     WindowAllClosedCallback,
 )
-from .events import EventEmitter, GlobalEventManager
+from .events import EventEmitter, Events, GlobalEventManager
 from .exceptions import InitializationError
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,9 @@ class JadeUIApp(EventEmitter):
         - 'error': Fired when an error occurs
         - 'window-all-closed': Fired when all windows are closed
         - 'before-quit': Fired before app quits
+        - 'second-instance': Fired on the first instance when another process starts
+          (requires ``single_instance=True``); payload is ``{"argv": [...]}``
+        - 'crash': Fired on SEH / panic / WebView2 process crash; payload is error code str
 
     Attributes:
         dll_manager: The DLL manager instance
@@ -184,6 +188,12 @@ class JadeUIApp(EventEmitter):
             # Load DLL
             self.dll_manager.load()
 
+            # Create global event manager
+            self._global_events = GlobalEventManager(self.dll_manager)
+
+            # 官方要求：jade_on("app-ready") 必须在 JadeView_init 之前注册，否则会漏掉首条通知
+            self._register_global_events()
+
             # Initialize JadeView DLL
             # API (JadeView 2.x): JadeView_init(enable_devmod, log_path, data_directory,
             #                                   app_name, app_signature, single_instance)
@@ -208,13 +218,12 @@ class JadeUIApp(EventEmitter):
             )
 
             if result == 0:
+                if single_instance:
+                    raise InitializationError(
+                        "JadeView DLL initialization failed "
+                        "(another instance may already be running with single_instance=True)"
+                    )
                 raise InitializationError("JadeView DLL initialization failed")
-
-            # Create global event manager
-            self._global_events = GlobalEventManager(self.dll_manager)
-
-            # Register global event handlers
-            self._register_global_events()
 
             # Some runtimes clear IPC registrations during JadeView_init. Restore any
             # handlers that user code registered before app.run()/initialize().
@@ -258,39 +267,72 @@ class JadeUIApp(EventEmitter):
     def _register_global_events(self) -> None:
         """Register global event handlers with the DLL
 
-        事件回调签名: (window_id, event_data) -> void
+        事件回调签名: (window_id, event_data) -> void*
         """
 
-        # Create app-ready callback (返回 void)
+        # Create app-ready callback
+        # 官方：成功优先看 window_id == 1；同时兼容 JSON {"ok":true} / 旧纯文本
         @AppReadyCallback
         def app_ready_callback(window_id: int, event_data: ctypes.c_char_p):
             data_str = event_data.decode("utf-8") if event_data else ""
-            # JadeView 2.x: app-ready 事件数据为 JSON, 如 {"ok":true,"message":"success"}；
-            # 旧版本为纯文本（"success" / 错误描述）。两种格式都要兼容。
-            ok = False
-            reason = data_str
+            logger.info(f"app-ready: window_id={window_id}, data={data_str!r}")
+
+            if window_id == 1:
+                self._on_app_ready(1, "success")
+                return None
+
             try:
                 import json as _json
 
                 d = _json.loads(data_str)
                 if isinstance(d, dict):
-                    ok = bool(d.get("ok", False))
-                    reason = d.get("message", data_str)
+                    if d.get("ok"):
+                        self._on_app_ready(1, d.get("message", "success"))
+                        return None
+                    self._on_app_ready(0, d.get("message", data_str or "unknown"))
+                    return None
             except (ValueError, TypeError):
-                ok = data_str.startswith("success") or "app-ready" in data_str
-            if ok:
-                self._on_app_ready(1, "success")
-            else:
-                self._on_app_ready(0, reason)
+                pass
 
-        # Create window-all-closed callback (返回 void)
+            if data_str.startswith("success") or "app-ready" in data_str:
+                self._on_app_ready(1, "success")
+                return None
+
+            # window_id==0 且非成功形态：视为失败
+            if window_id == 0:
+                self._on_app_ready(0, data_str or "unknown")
+                return None
+
+            # 其它非 0 window_id：保守按成功处理（兼容异常实现）
+            self._on_app_ready(1, data_str or "success")
+            return None
+
         @WindowAllClosedCallback
         def window_all_closed_callback(window_id: int, event_data: ctypes.c_char_p):
             self._on_window_all_closed()
+            return None
+
+        @GenericWindowEventCallback
+        def second_instance_callback(window_id: int, event_data: ctypes.c_char_p):
+            self._on_second_instance(event_data)
+            return None
+
+        @GenericWindowEventCallback
+        def crash_callback(window_id: int, event_data: ctypes.c_char_p):
+            code = event_data.decode("utf-8") if event_data else ""
+            logger.error(f"JadeView crash event: {code}")
+            try:
+                self.emit("crash", code)
+                self.emit(Events.CRASH, code)
+            except Exception as e:
+                logger.error(f"Error in crash handler: {e}")
+            return None
 
         # Store references to prevent garbage collection
         self._callbacks.append(app_ready_callback)
         self._callbacks.append(window_all_closed_callback)
+        self._callbacks.append(second_instance_callback)
+        self._callbacks.append(crash_callback)
 
         # Register with DLL (v1.0+: jade_on returns callback_id)
         self._app_ready_callback_id = self.dll_manager.jade_on(
@@ -301,8 +343,33 @@ class JadeUIApp(EventEmitter):
             b"window-all-closed",
             window_all_closed_callback,
         )
+        self._second_instance_callback_id = self.dll_manager.jade_on(
+            b"second-instance",
+            second_instance_callback,
+        )
+        self._crash_callback_id = self.dll_manager.jade_on(
+            b"crash",
+            crash_callback,
+        )
 
         logger.info("Global event handlers registered")
+
+    def _on_second_instance(self, event_data: ctypes.c_char_p) -> None:
+        """Handle second-instance event (single_instance mode)."""
+        import json as _json
+
+        data_str = event_data.decode("utf-8") if event_data else "{}"
+        payload: Any
+        try:
+            parsed = _json.loads(data_str)
+            payload = parsed if isinstance(parsed, dict) else {"argv": parsed}
+        except (ValueError, TypeError):
+            payload = {"argv": [data_str] if data_str else []}
+        try:
+            self.emit("second-instance", payload)
+            self.emit(Events.SECOND_INSTANCE, payload)
+        except Exception as e:
+            logger.error(f"Error in second-instance handler: {e}")
 
     def _on_app_ready(self, success: int, reason: str) -> None:
         """Handle app-ready event"""
@@ -537,6 +604,35 @@ class JadeUIApp(EventEmitter):
             The callback function
         """
         self.on("window-all-closed", callback)
+        return callback
+
+    def on_second_instance(
+        self, callback: Callable[[Any], Any]
+    ) -> Callable[[Any], Any]:
+        """Decorator for second-instance event (requires ``single_instance=True``).
+
+        Args:
+            callback: ``callback(payload)`` where payload is typically
+                ``{"argv": ["...", ...]}`` from the second process.
+
+        Example:
+            app = JadeUIApp()
+            app.initialize(single_instance=True, app_name="MyApp", app_signature="com.example.myapp")
+
+            @app.on_second_instance
+            def focus_main(payload):
+                print("second launch argv:", payload.get("argv"))
+        """
+        self.on("second-instance", callback)
+        return callback
+
+    def on_crash(self, callback: Callable[[str], Any]) -> Callable[[str], Any]:
+        """Decorator for crash event (SEH / panic / WebView2 process failure).
+
+        Args:
+            callback: ``callback(error_code: str)``
+        """
+        self.on("crash", callback)
         return callback
 
     def __enter__(self) -> "JadeUIApp":

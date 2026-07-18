@@ -1,11 +1,14 @@
 """
 JadeUI Local Server
 
-Built-in HTTP server for serving web content.
+Built-in protocol service for serving web content (directory or JAPK).
 """
+
+from __future__ import annotations
 
 import ctypes
 import logging
+import os
 from typing import Optional
 
 from .core import DLLManager
@@ -15,10 +18,12 @@ logger = logging.getLogger(__name__)
 
 
 class LocalServer:
-    """Local HTTP server for serving web content
+    """Local protocol service for serving web content
 
-    Provides a built-in HTTP server that can serve static web content
-    to the WebView. Falls back to file:// protocol if server creation fails.
+    Supports:
+    - Directory root (development)
+    - ``.japk`` file path (plaintext ASAR or JadePack packages)
+    - In-memory JAPK already loaded via ``Japk.load_bytes`` (empty path)
 
     Example:
         server = LocalServer()
@@ -40,12 +45,21 @@ class LocalServer:
         self._app_name: Optional[str] = None
         self._url: Optional[str] = None
         self._running = False
+        self._memory_mode = False
 
-    def start(self, app_name: str = "app", root_path: str = "web", hot_reload: bool = False) -> str:
+    def start(
+        self,
+        app_name: str = "app",
+        root_path: str = "web",
+        hot_reload: bool = False,
+        *,
+        japk: Optional[str] = None,
+        from_memory: bool = False,
+    ) -> str:
         """Start the local protocol service
 
         JadeView 2.x: 底层 ``create_local_server`` 已改名 ``set_protocol_service_path``，
-        不再需要 ``app_name``，并新增 ``hot_reload``（热重载，仅文件系统模式有效）。
+        不再需要 ``app_name``，并新增 ``hot_reload``（热重载，仅文件系统目录模式有效）。
         ``app_name`` 参数保留用于向后兼容，不再传给底层。
 
         Args:
@@ -53,20 +67,29 @@ class LocalServer:
             root_path: Root directory to serve files from.
                       If relative, resolved relative to the caller's directory.
                       Default: "web"
-            hot_reload: 是否启用热重载（修改文件自动刷新）
+            hot_reload: 是否启用热重载（修改文件自动刷新；JAPK/内存模式应传 False）
+            japk: Optional path to a ``.japk`` file (overrides ``root_path``)
+            from_memory: If True, call ``set_protocol_service_path("")`` for
+                an already memory-loaded JAPK (see ``jadeui.japk.Japk``)
 
         Returns:
-            Server URL if successful, file:// URL as fallback
+            Server URL if successful, file:// URL as fallback (directory only)
 
         Raises:
             ServerError: If server creation fails and fallback is not available
         """
         import inspect
-        import os
+
+        self._app_name = app_name
+        self._memory_mode = from_memory
+
+        if from_memory:
+            return self._start_protocol(b"", hot_reload=False)
+
+        path = japk if japk is not None else root_path
 
         # 如果是相对路径，相对于调用者目录解析
-        if not os.path.isabs(root_path):
-            # 遍历调用栈找到第一个不是 jadeui 包内的文件
+        if path and not os.path.isabs(path):
             jadeui_dir = os.path.dirname(__file__)
             caller_dir = None
             for frame_info in inspect.stack()[1:]:
@@ -75,19 +98,34 @@ class LocalServer:
                     caller_dir = os.path.dirname(frame_file)
                     break
             if caller_dir:
-                root_path = os.path.join(caller_dir, root_path)
+                path = os.path.join(caller_dir, path)
 
-        if not os.path.exists(root_path):
-            raise ServerError(f"Root path does not exist: {root_path}")
+        if not path or not os.path.exists(path):
+            raise ServerError(f"Root path does not exist: {path}")
 
-        self._root_path = os.path.abspath(root_path)
-        self._app_name = app_name
+        self._root_path = os.path.abspath(path)
+        is_japk_file = os.path.isfile(self._root_path) and self._root_path.lower().endswith(
+            ".japk"
+        )
+        # hot_reload only valid for directory mode per official docs
+        effective_hot_reload = bool(hot_reload) and not is_japk_file
 
-        # Try to start the protocol service (JadeView 2.x: set_protocol_service_path)
-        url_buffer = ctypes.create_string_buffer(128)
+        return self._start_protocol(
+            self._root_path.encode("utf-8"),
+            hot_reload=effective_hot_reload,
+            allow_file_fallback=not is_japk_file,
+        )
+
+    def _start_protocol(
+        self,
+        path_bytes: bytes,
+        hot_reload: bool = False,
+        allow_file_fallback: bool = True,
+    ) -> str:
+        url_buffer = ctypes.create_string_buffer(256)
 
         result = self.dll_manager.set_protocol_service_path(
-            self._root_path.encode("utf-8"),
+            path_bytes,
             url_buffer,
             ctypes.sizeof(url_buffer),
             1 if hot_reload else 0,
@@ -98,10 +136,12 @@ class LocalServer:
             self._running = True
             logger.info(f"Local server started at: {self._url}")
             return self._url
-        else:
-            # Fallback to file:// protocol
+
+        if allow_file_fallback and self._root_path and os.path.isdir(self._root_path):
             logger.warning("Local server creation failed, falling back to file:// protocol")
             return self._fallback_url()
+
+        raise ServerError("set_protocol_service_path failed")
 
     def stop(self) -> None:
         """Stop the local server"""
@@ -120,10 +160,11 @@ class LocalServer:
             Full URL to the file
         """
         if self._url and self._running:
-            return f"{self._url}/{path}"
-        else:
-            # Fallback URL
-            return self._fallback_url(path)
+            base = self._url.rstrip("/")
+            if not path:
+                return base + "/"
+            return f"{base}/{path.lstrip('/')}"
+        return self._fallback_url(path)
 
     def _fallback_url(self, path: str = "index.html") -> str:
         """Generate fallback file:// URL
@@ -134,16 +175,12 @@ class LocalServer:
         Returns:
             file:// URL
         """
-        import os
-
-        if self._root_path:
+        if self._root_path and os.path.isdir(self._root_path):
             file_path = os.path.join(self._root_path, path)
             abs_path = os.path.abspath(file_path)
-            # Convert backslashes to forward slashes for file:// URL
             url_path = abs_path.replace(os.sep, "/")
             return f"file:///{url_path}"
-        else:
-            raise ServerError("No root path set for fallback URL")
+        raise ServerError("No directory root path set for fallback URL")
 
     @property
     def is_running(self) -> bool:

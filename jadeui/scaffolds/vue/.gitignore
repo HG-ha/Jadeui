@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+frontend/node_modules/
+web/
+dist/
+build/
+*.japk
+*.exe
+.DS_Store

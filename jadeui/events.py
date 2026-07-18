@@ -303,10 +303,16 @@ class Events:
         - @window.on_title_updated     -> WEBVIEW_PAGE_TITLE_UPDATED
         - @window.on_new_window        -> WEBVIEW_NEW_WINDOW (可阻止新窗口)
         - @window.on_download_started  -> WEBVIEW_DOWNLOAD_STARTED (可阻止下载, v0.3.1+)
-        - @window.on_file_dropped      -> FILE_DROP
+        - @window.on_download_completed -> WEBVIEW_DOWNLOAD_COMPLETED
+        - @window.on_file_dropped      -> FILE_DROP (兼容层)
+        - @window.on_drag_drop         -> DRAG_DROP
         - @window.on_js_result         -> JAVASCRIPT_RESULT
 
-    4. 通知事件 (v1.3+) - 通过 Notification.on() 注册:
+    4. 应用级事件 (JadeView 2.x):
+        - @app.on_second_instance      -> SECOND_INSTANCE
+        - @app.on_crash                -> CRASH
+
+    5. 通知事件 (v1.3+) - 通过 Notification.on() 注册:
         ```python
         from jadeui import Notification
 
@@ -332,10 +338,12 @@ class Events:
     """
 
     # ==================== 应用生命周期事件 ====================
-    # 注册方式: @app.on_ready, @app.on_all_windows_closed 等
+    # 注册方式: @app.on_ready, @app.on_window_all_closed 等
     APP_READY = "app-ready"  # 应用初始化完成
     WINDOW_ALL_CLOSED = "window-all-closed"  # 所有窗口关闭
     BEFORE_QUIT = "before-quit"  # 应用即将退出
+    SECOND_INSTANCE = "second-instance"  # 单实例模式下二次启动 -> @app.on_second_instance
+    CRASH = "crash"  # 原生/WebView 崩溃 -> @app.on_crash
 
     # ==================== 窗口事件 ====================
     # 注册方式: @window.on("事件名") 或专用装饰器
@@ -350,6 +358,7 @@ class Events:
     WINDOW_FOCUSED = "window-focused"  # 窗口获得焦点 -> @window.on_focused
     WINDOW_BLURRED = "window-blurred"  # 窗口失去焦点 -> @window.on_blurred
     WINDOW_DESTROYED = "window-destroyed"  # 窗口销毁
+    WINDOW_BOUNDS = "window-bounds"  # get_window_bounds 结果回报
     RESIZED = "resized"  # 窗口大小改变（旧格式，兼容用）
 
     # ==================== WebView 事件 ====================
@@ -362,13 +371,16 @@ class Events:
         "webview-page-title-updated"  # 标题更新 -> @window.on_title_updated
     )
     WEBVIEW_PAGE_ICON_UPDATED = "webview-page-icon-updated"  # 图标更新
+    WEBVIEW_PAGE_FAVICON_UPDATED = "webview-page-favicon-updated"  # JadeView 2.x 名称
     FAVICON_UPDATED = "favicon-updated"  # 图标更新（别名）
     JAVASCRIPT_RESULT = "javascript-result"  # JS执行结果 -> @window.on_js_result
     WEBVIEW_DOWNLOAD_STARTED = "webview-download-started"  # 下载开始，可返回"1"阻止 -> @window.on_download_started (v0.3.1+)
+    WEBVIEW_DOWNLOAD_COMPLETED = "webview-download-completed"  # 下载完成 -> @window.on_download_completed
     POSTMESSAGE_RECEIVED = "postmessage-received"  # 接收 PostMessage 消息 (v1.0.2+)
 
     # ==================== 文件事件 ====================
-    FILE_DROP = "file-drop"  # 文件拖放到窗口 -> @window.on_file_dropped
+    FILE_DROP = "file-drop"  # 文件放下（兼容层，由 drag-drop drop 阶段触发）
+    DRAG_DROP = "drag-drop"  # 拖拽生命周期 enter/over/drop/leave -> @window.on_drag_drop
 
     # ==================== 主题事件 ====================
     THEME_CHANGED = "theme-changed"  # 系统主题改变
@@ -381,6 +393,18 @@ class Events:
     NOTIFICATION_DISMISSED = "notification-dismissed"  # 通知被关闭
     NOTIFICATION_FAILED = "notification-failed"  # 通知显示失败
 
+    # ==================== 托盘 / 热键 / 菜单 ====================
+    GLOBAL_HOTKEY = "global-hotkey"  # 全局热键按下（HotKey 模块内部订阅）
+    TRAY_EVENT = "tray-event"  # 托盘图标交互（Tray 模块内部订阅）
+    TRAY_MENU_COMMAND = "tray-menu-command"  # 托盘菜单点击（Tray 模块内部订阅）
+    CONTEXT_MENU = "context-menu"  # 右键菜单（Menu 模块内部订阅）
+    MENU_ITEM_CLICKED = "menu-item-clicked"  # 自定义菜单项点击
+
+    # ==================== JAPK 事件 (JadeView 2.x) ====================
+    JAPK_LOAD_SUCCESS = "japk-load-success"  # 内存/签名包加载成功
+    JAPK_LOAD_FAILED = "japk-load-failed"  # JAPK 加载失败
+
     # ==================== 其他事件 ====================
     UPDATE_WINDOW_ICON = "update-window-icon"  # 更新窗口图标
+    HOT_RELOAD = "hot-reload"  # 本地协议热载（前端自动 reload）
     IPC_MESSAGE = "ipc-message"  # IPC 消息（通过 IPCManager 注册）
