@@ -192,10 +192,6 @@ jadeui build app.py -o your_app --packager pyinstaller
 
 > 官方 JadeView 暂未提供 Linux 原生库（仍在开发中），当前 SDK 仅支持 Windows。
 
-### 使用注意
-
-- 单次 `jade.invoke` payload 建议不超过 `1000KB`。实测 `1023KB` 可用，但精确 `1MiB` payload 加上 IPC 封装后会超过 JadeView bridge 的消息上限并被拒绝；更大的数据应使用分片或文件传递。
-
 ## 许可证
 
 MIT License

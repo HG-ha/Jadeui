@@ -78,19 +78,7 @@ python -m compileall -q jadeui examples
 uv build
 ```
 
-## 5. 已知限制
-
-### IPC 消息上限
-
-精确 `1MiB` 的 payload 在加上 channel、字段名和 JSON 封装后会超过 JadeView bridge 的消息上限，`jade.invoke` 会正常拒绝且不进入 Python handler。
-
-建议：
-
-- 单次业务 payload 控制在 `1000KB` 以内；
-- 大数据使用分片、临时文件或资源 URL；
-- 不把 `1023KB` 的边界结果当作生产安全余量。
-
-## 6. 升级注意事项
+## 5. 升级注意事项
 
 - YAML API 应在 JadeView 初始化完成、data directory 就绪后调用。
 - 正式版 `v2.3.0` 下 SDK 仅在同 tag 内自动更新 build，不跨 tag 更新原生库。
