@@ -1,7 +1,11 @@
 """
 JadeUI System Tray API
 
-系统托盘图标与菜单 (JadeView 2.x)。
+系统托盘图标（JadeView 3.x）。
+
+3.x 只保留托盘图标本身（创建/图标/提示/显示/点击事件），移除了托盘菜单接口。
+托盘右键菜单请改用 3.x 的菜单方案：在 ``tray-event`` 中按需调用菜单弹出，
+或由页面使用 Web SDK 的 Menu。
 
 Example:
     from jadeui import Tray
@@ -9,11 +13,7 @@ Example:
     tray = Tray()
     tray.set_icon("C:/path/to/icon.ico")
     tray.set_tooltip("我的应用")
-    tray.set_menu([
-        {"key": "open", "label": "打开主界面", "on_click": lambda: print("open")},
-        {"type": "separator", "key": "sep1"},
-        {"key": "quit", "label": "退出", "dangerous": True, "on_click": lambda: print("quit")},
-    ])
+    tray.on_click(lambda event: print(event))
     tray.show()
 """
 
@@ -25,24 +25,19 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from .core import DLLManager
-from .core.types import GenericWindowEventCallback, TrayMenuItemDesc
+from .core.types import GenericWindowEventCallback
 
 logger = logging.getLogger(__name__)
 
-# item_type 取值
-_TYPE_NORMAL = 0
-_TYPE_SUBMENU = 1
-_TYPE_DIVIDER = 2
-_TYPE_GROUP = 3
-
 
 class Tray:
-    """系统托盘图标（JadeView 2.x）
+    """系统托盘图标（JadeView 3.x）
 
     需要在 JadeView 初始化、消息循环运行后使用（通常在 app ready 之后创建）。
+    3.x 不含托盘菜单接口，详见 :meth:`set_menu`。
     """
 
-    # tray-menu-command / tray-event 事件回调（全局注册一次）
+    # tray-event 事件回调（全局注册一次）
     _event_registered: bool = False
     _cb_refs: List[Any] = []
     # tray_id -> Tray 实例，用于事件分发
@@ -54,13 +49,11 @@ class Tray:
             self._dll.load()
 
         if not self._dll.has_function("tray_create"):
-            logger.warning("tray_create 不可用，需要 JadeView 2.x")
+            logger.warning("tray_create 不可用，需要 JadeView 3.x")
             self.id = 0
         else:
             self.id = int(self._dll.tray_create())
 
-        # key -> 回调
-        self._menu_callbacks: Dict[str, Callable[[], None]] = {}
         self._click_callback: Optional[Callable[[str], None]] = None
 
         if self.id:
@@ -118,68 +111,18 @@ class Tray:
     # ---------- 菜单 ----------
 
     def set_menu(self, items: List[Dict[str, Any]]) -> "Tray":
-        """设置托盘右键菜单
+        """托盘菜单在 JadeView 3.x 已移除，此方法不再生效
 
-        items 为菜单项列表，每项支持的字段:
-            - key (str): 唯一标识（必填；分隔线也需唯一 key）
-            - label (str): 显示文本
-            - type (str): "normal"(默认) / "separator" / "submenu" / "group"
-            - disabled (bool): 是否禁用
-            - dangerous (bool): 是否危险项（红色高亮）
-            - on_click (callable): 点击回调（无参）
-            - children (list): 子菜单项（type 自动视为 submenu）
-
-        传入空列表清除菜单。
+        3.x 不再提供 ``tray_set_menu_items``，托盘右键菜单改由 3.x 的菜单方案处理：
+        在 ``on_click("right")`` 回调里按需弹出菜单，或由页面使用 Web SDK 的 Menu。
+        为兼容旧代码保留该签名，只输出一次告警。
         """
-        if not self.id:
-            return self
-
-        self._menu_callbacks.clear()
-        flat: List[TrayMenuItemDesc] = []
-        # 保存 bytes 引用，防止 c_char_p 指向被回收的内存
-        self._keepalive: List[bytes] = []
-
-        def _b(s: Optional[str]) -> Optional[bytes]:
-            if s is None:
-                return None
-            data = s.encode("utf-8")
-            self._keepalive.append(data)
-            return data
-
-        def walk(item_list: List[Dict[str, Any]], parent_key: Optional[str]) -> None:
-            for it in item_list:
-                key = it.get("key")
-                if not key:
-                    raise ValueError("托盘菜单项必须包含唯一的 'key'")
-                children = it.get("children")
-                t = it.get("type", "submenu" if children else "normal")
-                item_type = {
-                    "normal": _TYPE_NORMAL,
-                    "submenu": _TYPE_SUBMENU,
-                    "separator": _TYPE_DIVIDER,
-                    "divider": _TYPE_DIVIDER,
-                    "group": _TYPE_GROUP,
-                }.get(t, _TYPE_NORMAL)
-
-                flat.append(
-                    TrayMenuItemDesc(
-                        item_type=item_type,
-                        key=_b(key),
-                        label=_b(it.get("label")),
-                        parent_key=_b(parent_key),
-                        disabled=1 if it.get("disabled") else 0,
-                        dangerous=1 if it.get("dangerous") else 0,
-                    )
-                )
-                if it.get("on_click"):
-                    self._menu_callbacks[key] = it["on_click"]
-                if children:
-                    walk(children, key)
-
-        walk(items, None)
-
-        arr = (TrayMenuItemDesc * len(flat))(*flat)
-        self._dll.tray_set_menu_items(self.id, arr, len(flat))
+        if not getattr(self, "_menu_warned", False):
+            logger.warning(
+                "JadeView 3.x 已移除托盘菜单接口，set_menu 不再生效；"
+                "请在托盘点击回调中按需弹出菜单（3.x 菜单方案）"
+            )
+            self._menu_warned = True
         return self
 
     # ---------- 事件 ----------
@@ -191,15 +134,10 @@ class Tray:
         dll = DLLManager()
 
         @GenericWindowEventCallback
-        def _on_menu_cmd(window_id: int, data: bytes):
-            cls._dispatch_menu(data)
-
-        @GenericWindowEventCallback
         def _on_tray_event(window_id: int, data: bytes):
             cls._dispatch_click(data)
 
-        cls._cb_refs.extend([_on_menu_cmd, _on_tray_event])
-        dll.jade_on(b"tray-menu-command", ctypes.cast(_on_menu_cmd, ctypes.c_void_p))
+        cls._cb_refs.append(_on_tray_event)
         dll.jade_on(b"tray-event", ctypes.cast(_on_tray_event, ctypes.c_void_p))
         cls._event_registered = True
 
@@ -210,26 +148,6 @@ class Tray:
             return d if isinstance(d, dict) else {}
         except (ValueError, UnicodeDecodeError):
             return {}
-
-    @classmethod
-    def _dispatch_menu(cls, data: bytes) -> None:
-        d = cls._parse(data)
-        key = d.get("key") or d.get("command") or d.get("menu_key")
-        tray_id = d.get("tray_id") or d.get("trayId")
-        # 优先按 tray_id 定位实例，否则遍历所有实例查找该 key
-        instances = (
-            [cls._instances[tray_id]]
-            if tray_id in cls._instances
-            else list(cls._instances.values())
-        )
-        for inst in instances:
-            cb = inst._menu_callbacks.get(key)
-            if cb:
-                try:
-                    cb()
-                except Exception as e:
-                    logger.error(f"托盘菜单回调异常: {e}")
-                return
 
     @classmethod
     def _dispatch_click(cls, data: bytes) -> None:

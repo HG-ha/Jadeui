@@ -4,6 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dialog & Notification Demo</title>
+    <!-- JadeView 3.3 不再注入 window.jade：从官方 Web SDK 引入并暴露为全局 -->
+    <script type="module">
+        import { jade, JadeWindow, WebContentsView, dialog, Menu }
+            from "https://cdn.jsdelivr.net/npm/jadeview@1.1.0/index.js";
+        Object.assign(window, { jade, JadeWindow, WebContentsView, dialog, Menu });
+    </script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         

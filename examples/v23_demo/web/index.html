@@ -4,6 +4,40 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>JadeUI v2.3 Demo</title>
+  <!-- JadeView 3.3 不再注入 window.jade：先排队，官方 Web SDK 就绪后回放 -->
+  <script>
+    (function () {
+      var pending = [];
+      function queue(name) {
+        return function () {
+          var args = arguments;
+          return new Promise(function (resolve, reject) {
+            pending.push({ name: name, args: args, resolve: resolve, reject: reject });
+          });
+        };
+      }
+      window.jade = { invoke: queue('invoke'), ipcSend: queue('invoke') };
+      window.jade.on = function () { queue('on').apply(null, arguments); return window.jade; };
+      window.jadeReady = function (sdk) {
+        var calls = pending.slice();
+        pending.length = 0;
+        window.jade = sdk;
+        calls.forEach(function (call) {
+          try {
+            var out = sdk[call.name].apply(sdk, call.args);
+            if (out && out.then) out.then(call.resolve, call.reject);
+            else call.resolve(out);
+          } catch (error) { call.reject(error); }
+        });
+      };
+    })();
+  </script>
+  <script type="module">
+    import { jade, JadeWindow, WebContentsView, dialog, Menu }
+      from "https://cdn.jsdelivr.net/npm/jadeview@1.1.0/index.js";
+    Object.assign(window, { jade, JadeWindow, WebContentsView, dialog, Menu });
+    if (window.jadeReady) window.jadeReady(jade);
+  </script>
   <style>
     :root {
       color-scheme: light dark;

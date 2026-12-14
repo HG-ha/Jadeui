@@ -30,76 +30,6 @@ F = TypeVar("F", bound=Callable[..., Any])
 logger = logging.getLogger(__name__)
 
 
-# JadeView 3.3 不再向页面注入旧版全局对象 ``window.jade``，改由
-# ``__JADEVIEW_INTERNALS__``（npm 包 jadeview 的底层桥）承载前端调用。
-# jadeui 的既有页面与模板仍使用 ``jade.invoke`` / ``jade.on``，这里注入一层
-# 轻量兼容桥，保持前端写法不变。payload 语义与原实现一致：
-# 字符串原样传递，其余值走 JSON.stringify。
-LEGACY_JADE_BRIDGE_JS = """
-(function () {
-    function install(attempts) {
-        var bridge = window.__JADEVIEW_INTERNALS__;
-        if (!bridge || typeof bridge.request !== 'function') {
-            if (attempts > 0) setTimeout(function () { install(attempts - 1); }, 10);
-            return;
-        }
-        if (window.jade && typeof window.jade.invoke === 'function') return;
-        function request(channel, payload, options) {
-            var result = bridge.request(channel, payload, options);
-            if (result && typeof result.then === 'function') {
-                // 3.x 会把可解析为 JSON 的返回值直接转成对象；旧 jadeui 契约
-                // 是字符串（页面用 JSON.parse），这里统一转回字符串。
-                return result.then(function (value) {
-                    return (value !== null && typeof value === 'object')
-                        ? JSON.stringify(value) : value;
-                });
-            }
-            return result;
-        }
-        function native(channel, payload) {
-            return bridge.request(channel, payload);
-        }
-        var api = {
-            invoke: request,
-            ipcSend: request,
-            on: function (name, callback) { return bridge.subscribe(name, callback); },
-            dialog: {
-                showOpenDialog: function (options) {
-                    return native('jade_dialog_result_show_open_dialog', options || {});
-                },
-                showSaveDialog: function (options) {
-                    return native('jade_dialog_result_show_save_dialog', options || {});
-                },
-                showMessageBox: function (options) {
-                    return native('jade_dialog_result_show_message_box', options || {});
-                },
-                showErrorBox: function (title, content) {
-                    return native('jade_dialog_result_show_error_box',
-                        { title: title, content: content });
-                }
-            }
-        };
-        try {
-            Object.defineProperty(window, 'jade', {
-                value: api, writable: true, configurable: true
-            });
-        } catch (e) {
-            window.jade = api;
-        }
-    }
-    install(200);
-})();
-"""
-
-
-def _compose_preload_js(user_preload: Optional[bytes]) -> bytes:
-    """把 jade 兼容桥拼到用户 preload_js 之前"""
-    bridge = LEGACY_JADE_BRIDGE_JS.encode("utf-8")
-    if not user_preload:
-        return bridge
-    return bridge + b"\n" + user_preload
-
-
 def _json_object(data_str: str) -> Dict[str, Any]:
     """Parse JSON event data and coerce non-object payloads to an empty dict."""
     if not data_str:
@@ -1643,24 +1573,25 @@ class Window(EventEmitter):
                 self._ensure_js_result_handler()
 
                 # 包装脚本以返回 callbackId
-                # JadeView 2.x: 前端 IPC 统一用 jade.invoke（jade.ipcSend 已移除）
+                # 3.x 页面可能引入官方 Web SDK（window.jade），也可能直接用运行库桥
                 wrapped_script = f"""
 (function() {{
+    function report(payload) {{
+        var body = JSON.stringify(payload);
+        if (typeof jade !== 'undefined' && jade && jade.invoke) {{
+            jade.invoke('__js_result__', body);
+        }} else if (window.__JADEVIEW_INTERNALS__
+                   && window.__JADEVIEW_INTERNALS__.request) {{
+            window.__JADEVIEW_INTERNALS__.request('__js_result__', body);
+        }} else {{
+            console.warn('[jadeui] no JadeView bridge available for JS result');
+        }}
+    }}
     try {{
         var result = eval({repr(script)});
-        if (typeof jade !== 'undefined' && jade.invoke) {{
-            jade.invoke('__js_result__', JSON.stringify({{
-                callbackId: {callback_id},
-                result: result
-            }}));
-        }}
+        report({{ callbackId: {callback_id}, result: result }});
     }} catch (e) {{
-        if (typeof jade !== 'undefined' && jade.invoke) {{
-            jade.invoke('__js_result__', JSON.stringify({{
-                callbackId: {callback_id},
-                error: e.message
-            }}));
-        }}
+        report({{ callbackId: {callback_id}, error: e.message }});
     }}
 }})();
 """
@@ -1852,10 +1783,8 @@ class Window(EventEmitter):
             background_throttling=self._options.get("background_throttling", False),
             allow_right_click=allow_right_click,
             ua=user_agent.encode("utf-8") if user_agent else None,
-            # JadeView 3.3: 页面不再自动注入 window.jade，由 SDK 注入兼容桥
-            preload_js=_compose_preload_js(
-                preload_js.encode("utf-8") if preload_js else None
-            ),
+            # JadeView 3.3 不再注入 window.jade，页面需自行引入官方 Web SDK
+            preload_js=preload_js.encode("utf-8") if preload_js else None,
             allow_fullscreen=self._options.get("allow_fullscreen", True),
             postmessage_whitelist=postmessage_whitelist.encode("utf-8")
             if postmessage_whitelist
