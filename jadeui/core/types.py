@@ -349,11 +349,17 @@ class WebViewWindowOptions(ctypes.Structure):
         self.auto_save_state = int(auto_save_state)
         self.frame_style = frame_style
 
-    def to_features(self) -> JadeWindowFeatures:
+    def to_features(
+        self,
+        splash: Optional[JadeSplashOptions] = None,
+        corner_radius: int = 0,
+    ) -> JadeWindowFeatures:
         """按本选项生成创建窗口所需的 ``JadeWindowFeatures``"""
         return JadeWindowFeatures(
             content_protection=bool(self.content_protection),
             auto_save_state=bool(self.auto_save_state),
+            splash=splash,
+            corner_radius=corner_radius,
         )
 
 
@@ -509,6 +515,213 @@ class JadeContextMenuItemDesc(ctypes.Structure):
         self.label = label
         self.accelerator = accelerator
         self.role = role
+        self.kind = int(kind)
+        self.flags = int(flags)
+
+
+# ==================== Objects / Events / Requests (JadeView 3.x) ====================
+
+# JadeEvent.event_type
+EVENT_ALL = 0
+EVENT_CREATED = 1
+EVENT_CREATING = 2
+EVENT_CREATE_FAILED = 3
+EVENT_DESTROYED = 4
+EVENT_LOAD_STARTED = 5
+EVENT_LOAD_FINISHED = 6
+EVENT_CRASHED = 7
+EVENT_OPERATION_COMPLETED = 8
+EVENT_OPERATION_FAILED = 9
+EVENT_OTHER = 100
+
+# JadeObjectState.state
+STATE_RESERVED = 1
+STATE_CONFIGURED = 2
+STATE_CREATING = 3
+STATE_READY = 4
+STATE_CLOSING = 5
+STATE_DESTROYING = 6
+STATE_DESTROYED = 7
+STATE_FAILED = 8
+STATE_CRASHED = 9
+
+# JadeObjectState.kind
+KIND_WINDOW = 1
+KIND_WEBVIEW = 2
+
+# 请求结果状态
+REQUEST_ACCEPTED = 1
+REQUEST_WAITING = 2
+REQUEST_SUCCEEDED = 3
+REQUEST_FAILED = 4
+REQUEST_CANCELLED = 5
+
+
+class JadeEvent(ctypes.Structure):
+    """运行库事件（on_app_event / on_window_event / on_webview_event）"""
+
+    _fields_ = [
+        ("event_type", ctypes.c_uint32),
+        ("source_kind", ctypes.c_uint32),
+        ("source_id", ctypes.c_uint64),
+        ("window_id", ctypes.c_uint32),
+        ("webview_id", ctypes.c_uint32),
+        ("sequence", ctypes.c_uint64),
+        ("request_id", ctypes.c_uint64),
+        ("flags", ctypes.c_uint32),
+        ("state", ctypes.c_uint32),
+        ("error_code", ctypes.c_int32),
+        ("name", ctypes.c_char_p),
+        ("data", ctypes.POINTER(ctypes.c_uint8)),
+        ("data_size", ctypes.c_size_t),
+    ]
+
+
+class JadeObjectState(ctypes.Structure):
+    """窗口 / WebView 对象状态"""
+
+    _fields_ = [
+        ("kind", ctypes.c_uint32),
+        ("state", ctypes.c_uint32),
+        ("parent_window_id", ctypes.c_uint32),
+        ("default_webview_id", ctypes.c_uint32),
+        ("error_code", ctypes.c_int32),
+    ]
+
+
+class WebViewBounds(ctypes.Structure):
+    """WebView 布局：字符串尺寸，支持像素与百分比"""
+
+    _fields_ = [
+        ("x", ctypes.c_char_p),
+        ("y", ctypes.c_char_p),
+        ("width", ctypes.c_char_p),
+        ("height", ctypes.c_char_p),
+    ]
+
+    def __init__(
+        self,
+        x: bytes = b"0",
+        y: bytes = b"0",
+        width: bytes = b"100%",
+        height: bytes = b"100%",
+    ):
+        # ctypes 持有引用，这里保存一份编码后的 bytes 防止被回收
+        self._values = tuple(
+            value if isinstance(value, bytes) else str(value).encode("utf-8")
+            for value in (x, y, width, height)
+        )
+        super().__init__(*self._values)
+
+
+class WebViewIdArray(ctypes.Structure):
+    """WebView ID 数组（由运行库分配，需 free_webview_id_array 释放）"""
+
+    _fields_ = [
+        ("ids", ctypes.POINTER(ctypes.c_uint32)),
+        ("count", ctypes.c_size_t),
+    ]
+
+
+class LogicalRect(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_double),
+        ("y", ctypes.c_double),
+        ("width", ctypes.c_double),
+        ("height", ctypes.c_double),
+    ]
+
+
+class PhysicalRect(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int32),
+        ("y", ctypes.c_int32),
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+    ]
+
+
+class WebViewBoundsResult(ctypes.Structure):
+    """get_webview_bounds 的输出（逻辑/物理像素）"""
+
+    _fields_ = [
+        ("bounds", WebViewBounds),
+        ("logical", LogicalRect),
+        ("physical", PhysicalRect),
+    ]
+
+
+class JadeRequestResult(ctypes.Structure):
+    """异步请求结果（get_request_result）"""
+
+    _fields_ = [
+        ("state", ctypes.c_uint32),
+        ("error_code", ctypes.c_int32),
+        ("object_id", ctypes.c_uint32),
+        ("message", ctypes.c_void_p),
+    ]
+
+
+class JapkMountCapabilities(ctypes.Structure):
+    """JAPK 挂载能力"""
+
+    _fields_ = [
+        ("backend", ctypes.c_uint32),
+        ("available", ctypes.c_int32),
+        ("read_only", ctypes.c_int32),
+        ("caches_plaintext_to_disk", ctypes.c_int32),
+        ("original_archive_prefix", ctypes.c_int32),
+    ]
+
+
+# 事件回调: void (*)(const JadeEvent*, void*)
+JadeEventCallback = _FUNCTYPE(None, ctypes.POINTER(JadeEvent), ctypes.c_void_p)
+
+# 权限回调: int (*)(webview_id, request_json) -> 1 允许 / 0 拒绝
+PermissionCallback = _FUNCTYPE(ctypes.c_int, ctypes.c_uint32, ctypes.c_char_p)
+
+
+class JadeMenuPosition(ctypes.Structure):
+    """菜单弹出位置（客户端逻辑像素；窗口 ID 为 0 时使用桌面坐标）"""
+
+    _fields_ = [
+        ("x", ctypes.c_int32),
+        ("y", ctypes.c_int32),
+    ]
+
+
+class JadeMenuItemDesc(ctypes.Structure):
+    """菜单栏 / 弹出菜单项（3.x）
+
+    ``kind``: 0=命令, 1=子菜单, 2=分隔线, 3=复选, 4=单选。
+    ``flags``: bit0=禁用, bit1=选中, bit2=危险色。
+    菜单栏顶层项必须全部是子菜单。
+    """
+
+    _fields_ = [
+        ("id", ctypes.c_char_p),
+        ("parent_id", ctypes.c_char_p),
+        ("label", ctypes.c_char_p),
+        ("accelerator", ctypes.c_char_p),
+        ("kind", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("icon", JadeMenuIconDesc),
+    ]
+
+    def __init__(
+        self,
+        item_id: bytes,
+        parent_id: Optional[bytes] = None,
+        label: Optional[bytes] = None,
+        accelerator: Optional[bytes] = None,
+        kind: int = 0,
+        flags: int = 0,
+    ):
+        super().__init__()
+        self.id = item_id
+        self.parent_id = parent_id
+        self.label = label
+        self.accelerator = accelerator
         self.kind = int(kind)
         self.flags = int(flags)
 

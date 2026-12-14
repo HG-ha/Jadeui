@@ -36,6 +36,7 @@ from .core import DLLManager
 from .core.types import (
     GenericWindowEventCallback,
     JadeContextMenuItemDesc,
+    JadeMenuItemDesc,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,6 @@ class Menu:
     使用 :meth:`attach_context_menu` 声明菜单；本模块把声明转换成 3.x 的
     ``JadeContextMenuItemDesc`` 模板，挂到窗口默认 WebView 上。
     """
-
     KIND_NORMAL = KIND_NORMAL
     KIND_SEPARATOR = KIND_SEPARATOR
     KIND_CHECKBOX = KIND_CHECKBOX
@@ -294,6 +294,66 @@ class Menu:
             return False
         return cls._apply_context_menu(window_id)
 
+    # ---------- 菜单栏 / 弹出菜单（JadeView 3.x） ----------
+
+    @classmethod
+    def set_application_menu(cls, items: List[MenuItemSpec]) -> bool:
+        """设置应用菜单栏；传空列表隐藏
+
+        3.x 要求顶层项都是子菜单（``children``）。
+        """
+        dll = cls._dll()
+        if not dll.has_function("jade_set_application_menu"):
+            logger.warning("jade_set_application_menu 不可用，需要 JadeView 3.x")
+            return False
+        rows = build_menu_rows(list(items or []))
+        array = (type(rows[0]) * len(rows))(*rows) if rows else None
+        return dll.jade_set_application_menu(array, len(rows)) == 1
+
+    @classmethod
+    def set_window_menu(cls, window: Union[int, Any], items: List[MenuItemSpec]) -> bool:
+        """设置窗口菜单栏；传空列表隐藏"""
+        dll = cls._dll()
+        window_id = int(getattr(window, "id", window) or 0)
+        if not window_id or not dll.has_function("jade_window_set_menu"):
+            return False
+        rows = build_menu_rows(list(items or []))
+        array = (type(rows[0]) * len(rows))(*rows) if rows else None
+        return dll.jade_window_set_menu(window_id, array, len(rows)) == 1
+
+    @classmethod
+    def popup(
+        cls,
+        items: List[MenuItemSpec],
+        window: Optional[Union[int, Any]] = None,
+        x: Optional[int] = None,
+        y: Optional[int] = None,
+    ) -> bool:
+        """弹出独立菜单；不传坐标时用鼠标位置"""
+        from .core.types import JadeMenuPosition
+
+        dll = cls._dll()
+        if not dll.has_function("jade_menu_popup"):
+            logger.warning("jade_menu_popup 不可用，需要 JadeView 3.x")
+            return False
+        rows = build_menu_rows(list(items or []))
+        if not rows:
+            return False
+        array = (type(rows[0]) * len(rows))(*rows)
+        window_id = int(getattr(window, "id", window) or 0) if window is not None else 0
+        position = None
+        if x is not None and y is not None:
+            position = JadeMenuPosition(int(x), int(y))
+        return (
+            dll.jade_menu_popup(
+                window_id,
+                array,
+                len(rows),
+                ctypes.byref(position) if position is not None else None,
+            )
+            == 1
+        )
+
     # ---------- 事件 ----------
 
     @classmethod
@@ -309,6 +369,8 @@ class Menu:
 
         cls._cb_refs.append(_on_clicked)
         dll.jade_on(b"context-menu-click", ctypes.cast(_on_clicked, ctypes.c_void_p))
+        # 菜单栏 / 弹出菜单的选中事件
+        dll.jade_on(b"menu-command", ctypes.cast(_on_clicked, ctypes.c_void_p))
         cls._event_registered = True
 
     @staticmethod
@@ -321,12 +383,21 @@ class Menu:
 
     @classmethod
     def _dispatch_click(cls, data: bytes) -> None:
-        # 3.x: context-menu-click 的 payload 形如
-        # {"window_id":1,"webview_id":2,"item_id":"jadeui-1001"}
-        payload = cls._parse_context(data)
-        raw = payload.get("item_id")
-        if raw is None:
-            logger.debug("context-menu-click 缺少 item_id: %r", data)
+        # 3.x: context-menu-click 形如 {"window_id":1,"webview_id":2,"item_id":"..."}；
+        # menu-command 可能是 JSON、纯文本 id，或 {"item_id": "..."}
+        text = data.decode("utf-8", "replace") if data else ""
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            raw = parsed.get("item_id", parsed.get("itemId", parsed.get("id")))
+        elif parsed is not None:
+            raw = parsed
+        else:
+            raw = text
+        if raw is None or raw == "":
+            logger.debug("菜单事件缺少 item_id: %r", text)
             return
 
         cb = cls._callbacks.get(str(raw))
@@ -335,3 +406,79 @@ class Menu:
                 cb()
             except Exception as e:
                 logger.error(f"菜单回调异常: {e}")
+
+
+def build_context_menu_rows(
+    items: List[MenuItemSpec],
+    parent_id: Optional[str] = None,
+    depth: int = 0,
+) -> List[JadeContextMenuItemDesc]:
+    """把 jadeui 菜单声明转换成 3.x 的右键菜单模板行
+
+    供 :meth:`jadeui.WebView.set_context_menu` 等直接复用。
+    """
+    return Menu._build_v3_items(list(items), parent_id, depth)
+
+
+_MENU_KIND_BY_NAME = {
+    "normal": 0,
+    "command": 0,
+    "submenu": 1,
+    "separator": 2,
+    "divider": 2,
+    "checkbox": 3,
+    "radio": 4,
+}
+
+
+def build_menu_rows(
+    items: List[MenuItemSpec],
+    parent_id: Optional[str] = None,
+    depth: int = 0,
+) -> List["JadeMenuItemDesc"]:
+    """把 jadeui 菜单声明转换成 3.x 的菜单栏 / 弹出菜单行
+
+    字段：``label`` / ``type`` / ``children`` / ``disabled`` / ``checked`` /
+    ``danger`` / ``accelerator`` / ``on_click`` / ``id``。
+    """
+    if depth > 3:
+        raise ValueError("菜单最多支持 3 层子菜单")
+
+    rows: List[JadeMenuItemDesc] = []
+    for item in items:
+        children = item.get("children")
+        kind_name = str(item.get("type") or ("submenu" if children else "normal"))
+        kind = _MENU_KIND_BY_NAME.get(kind_name, 0)
+        if children:
+            kind = 1
+        label = item.get("label", "") or item.get("name", "")
+
+        Menu._next_item_id += 1
+        item_id = str(item.get("id") or item.get("key") or f"jadeui-menu-{Menu._next_item_id}")
+        callback = item.get("on_click")
+        if callback is not None:
+            Menu._callbacks[item_id] = callback
+            Menu._ensure_event_handler()
+
+        flags = (
+            (1 if item.get("disabled") else 0)
+            | (2 if item.get("checked") else 0)
+            | (4 if item.get("danger") else 0)
+        )
+        rows.append(
+            JadeMenuItemDesc(
+                item_id=item_id.encode("utf-8"),
+                parent_id=parent_id.encode("utf-8") if parent_id else None,
+                label=str(label).encode("utf-8") if label else None,
+                accelerator=(
+                    str(item["accelerator"]).encode("utf-8")
+                    if item.get("accelerator")
+                    else None
+                ),
+                kind=kind,
+                flags=flags,
+            )
+        )
+        if children:
+            rows.extend(build_menu_rows(children, item_id, depth + 1))
+    return rows

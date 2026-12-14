@@ -19,10 +19,20 @@ from .types import (
     FileDialogParams,
     JadeAbiInfo,
     JadeContextMenuItemDesc,
+    JadeEventCallback,
+    JadeMenuItemDesc,
+    JadeMenuPosition,
+    JadeObjectState,
+    JadeRequestResult,
     JadeWindowFeatures,
+    JapkMountCapabilities,
     MessageBoxParams,
     NotificationParams,
+    PermissionCallback,
     TrayMenuItemDesc,
+    WebViewBounds,
+    WebViewBoundsResult,
+    WebViewIdArray,
     WebViewSettings,
     WebViewWindowOptions,
 )
@@ -542,6 +552,115 @@ class DLLManager:
         )
 
         self._bind_p3_functions()
+        self._bind_object_functions()
+
+    def _bind_object_functions(self) -> None:
+        """绑定 3.x 的对象/事件/请求接口（多 WebView、状态、订阅）"""
+        u32 = ctypes.c_uint32
+        u64 = ctypes.c_uint64
+        i32 = ctypes.c_int
+        cp = ctypes.c_char_p
+
+        # ---- 多 WebView 与布局 ----
+        self._try_bind(
+            "add_webview",
+            [u32, cp, ctypes.POINTER(WebViewSettings), ctypes.POINTER(WebViewBounds)],
+            u32,
+        )
+        self._try_bind(
+            "add_webview_to_window",
+            [u32, u32, ctypes.POINTER(WebViewBounds)],
+            u64,
+        )
+        self._try_bind("set_webview_bounds", [u32, ctypes.POINTER(WebViewBounds)], u64)
+        self._try_bind("set_webview_visible", [u32, i32], u64)
+        self._try_bind("focus_webview", [u32], u64)
+        self._try_bind("destroy_webview", [u32], u64)
+        self._try_bind(
+            "recreate_webview",
+            [u32, cp, ctypes.POINTER(WebViewSettings)],
+            u64,
+        )
+        self._try_bind("navigate_webview", [u32, cp], u64)
+        self._try_bind("reload_webview", [u32], u64)
+        self._try_bind("set_default_webview", [u32, u32], i32)
+        self._try_bind("get_window_webviews", [u32, ctypes.POINTER(WebViewIdArray)], i32)
+        self._try_bind("free_webview_id_array", [ctypes.POINTER(WebViewIdArray)], None)
+        self._try_bind("get_webview_parent_window_id", [u32], u32)
+        self._try_bind("get_webview_state", [u32, ctypes.POINTER(JadeObjectState)], i32)
+        self._try_bind("get_window_state", [u32, ctypes.POINTER(JadeObjectState)], i32)
+        self._try_bind("get_webview_bounds", [u32, ctypes.POINTER(WebViewBoundsResult)], i32)
+        self._try_bind(
+            "free_webview_bounds_result", [ctypes.POINTER(WebViewBoundsResult)], None
+        )
+        self._try_bind("webview_go_back", [u32], i32)
+        self._try_bind("webview_go_forward", [u32], i32)
+        self._try_bind("webview_can_go_back", [u32], i32)
+        self._try_bind("webview_can_go_forward", [u32], i32)
+        self._try_bind("set_webview_permission_handler", [PermissionCallback], i32)
+        self._try_bind("clear_webview_permission_handler", [], i32)
+
+        # ---- 对象事件订阅 ----
+        self._try_bind(
+            "on_app_event",
+            [u32, JadeEventCallback, ctypes.c_void_p],
+            u64,
+        )
+        self._try_bind(
+            "on_window_event",
+            [u32, u32, JadeEventCallback, ctypes.c_void_p],
+            u64,
+        )
+        self._try_bind(
+            "on_webview_event",
+            [u32, u32, JadeEventCallback, ctypes.c_void_p],
+            u64,
+        )
+        self._try_bind("unsubscribe_event", [u64], i32)
+
+        # ---- 异步请求 ----
+        self._try_bind("get_request_result", [u64, ctypes.POINTER(JadeRequestResult)], i32)
+        self._try_bind("free_request_result", [ctypes.POINTER(JadeRequestResult)], None)
+        self._try_bind("release_request", [u64], i32)
+
+        # ---- 菜单栏 / 弹出菜单（3.x 声明式） ----
+        self._try_bind(
+            "jade_menu_popup",
+            [u32, ctypes.POINTER(JadeMenuItemDesc), u32, ctypes.POINTER(JadeMenuPosition)],
+            i32,
+        )
+        self._try_bind(
+            "jade_window_set_menu",
+            [u32, ctypes.POINTER(JadeMenuItemDesc), u32],
+            i32,
+        )
+        self._try_bind(
+            "jade_set_application_menu",
+            [ctypes.POINTER(JadeMenuItemDesc), u32],
+            i32,
+        )
+
+        # ---- 错误信息 ----
+        self._try_bind("jade_last_error_code", [], i32)
+        self._try_bind("jade_last_error_message", [], ctypes.c_void_p)
+
+        # ---- 其他对象接口 ----
+        self._try_bind(
+            "create_window",
+            [u32, ctypes.POINTER(WebViewWindowOptions), ctypes.POINTER(JadeWindowFeatures)],
+            u32,
+        )
+        self._try_bind("set_window_border_color", [u32, cp], i32)
+        self._try_bind(
+            "set_titlebar_components",
+            [u32, i32, i32, i32, i32, i32],
+            i32,
+        )
+        self._try_bind(
+            "get_japk_mount_capabilities",
+            [ctypes.POINTER(JapkMountCapabilities)],
+            i32,
+        )
 
     def _bind_p3_functions(self) -> None:
         """Bind JadeView 2.x extended functions (tray/menu/hotkey/clipboard/...)"""
@@ -794,6 +913,25 @@ class DLLManager:
     def is_loaded(self) -> bool:
         """Check if DLL is loaded"""
         return self._loaded
+
+    def last_error(self) -> "tuple[int, str]":
+        """读取运行库最近一次错误码与描述（线程内）"""
+        if self.dll is None:
+            return (0, "")
+        code = 0
+        message = ""
+        try:
+            if self.has_function("jade_last_error_code"):
+                code = int(self.dll.jade_last_error_code())
+            if self.has_function("jade_last_error_message"):
+                pointer = self.dll.jade_last_error_message()
+                if pointer:
+                    message = ctypes.string_at(pointer).decode("utf-8", "replace")
+                    if self.has_function("jade_text_free"):
+                        self.dll.jade_text_free(pointer)
+        except Exception as e:  # pragma: no cover - 运行库已退出
+            logger.debug(f"last_error failed: {e}")
+        return (code, message)
 
     def has_function(self, name: str) -> bool:
         """Check if a function is available in the DLL

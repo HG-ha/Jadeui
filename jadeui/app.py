@@ -79,6 +79,8 @@ class JadeUIApp(EventEmitter):
 
         # Callback references to prevent garbage collection
         self._callbacks: list = []
+        # WebView 权限决策回调（3.x）
+        self._permission_callback: Any = None
 
         # Global event manager
         self._global_events: Optional[GlobalEventManager] = None
@@ -564,6 +566,51 @@ class JadeUIApp(EventEmitter):
             logger.info("Application resources cleaned up")
         except Exception as e:
             logger.error(f"Error during cleanup: {e}")
+
+    def set_permission_handler(
+        self,
+        handler: Optional[Callable[[int, str], Any]],
+    ) -> "JadeUIApp":
+        """设置 WebView 权限决策回调（JadeView 3.x）
+
+        Args:
+            handler: ``handler(webview_id, request_json)``，可返回：
+
+                     - ``True`` 允许 / ``False`` 走运行库默认
+                     - ``1`` 允许 / ``0`` 默认 / ``-1`` 拒绝（原样透传）
+
+                     传 None 清除回调。
+        """
+        dll = self.dll_manager
+        if not dll.has_function("set_webview_permission_handler"):
+            logger.warning("set_webview_permission_handler 不可用，需要 JadeView 3.x")
+            return self
+
+        if handler is None:
+            self._permission_callback = None
+            if dll.has_function("clear_webview_permission_handler"):
+                dll.clear_webview_permission_handler()
+            return self
+
+        from .core.types import PermissionCallback
+
+        @PermissionCallback
+        def _permission(webview_id: int, request: bytes) -> int:
+            try:
+                payload = request.decode("utf-8", "replace") if request else ""
+                decision = handler(int(webview_id), payload)
+                if isinstance(decision, bool):
+                    return 1 if decision else 0
+                if isinstance(decision, int) and decision in (-1, 0, 1):
+                    return decision
+                return 0
+            except Exception as e:
+                logger.error(f"权限回调异常: {e}")
+                return 0
+
+        self._permission_callback = _permission
+        dll.set_webview_permission_handler(_permission)
+        return self
 
     def is_ready(self) -> bool:
         """Check if the application is initialized and ready
