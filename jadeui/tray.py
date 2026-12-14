@@ -3,9 +3,9 @@ JadeUI System Tray API
 
 系统托盘图标（JadeView 3.x）。
 
-3.x 只保留托盘图标本身（创建/图标/提示/显示/点击事件），移除了托盘菜单接口。
-托盘右键菜单请改用 3.x 的菜单方案：在 ``tray-event`` 中按需调用菜单弹出，
-或由页面使用 Web SDK 的 Menu。
+3.x 只保留托盘图标本身（创建/图标/提示/显示/点击事件），没有常驻托盘菜单接口。
+:meth:`Tray.set_menu` 保存菜单声明，在收到 ``right-click`` 时用 ``Menu.popup``
+弹出，用法与旧版一致。
 
 Example:
     from jadeui import Tray
@@ -13,7 +13,11 @@ Example:
     tray = Tray()
     tray.set_icon("C:/path/to/icon.ico")
     tray.set_tooltip("我的应用")
-    tray.on_click(lambda event: print(event))
+    tray.set_menu([
+        {"key": "open", "label": "打开主界面", "on_click": lambda: print("open")},
+        {"type": "separator", "key": "sep"},
+        {"key": "quit", "label": "退出", "danger": True, "on_click": lambda: print("quit")},
+    ])
     tray.show()
 """
 
@@ -55,6 +59,8 @@ class Tray:
             self.id = int(self._dll.tray_create())
 
         self._click_callback: Optional[Callable[[str], None]] = None
+        # 右键托盘时弹出的菜单声明（3.x 由 Menu.popup 弹出）
+        self._menu_items: List[Dict[str, Any]] = []
 
         if self.id:
             Tray._instances[self.id] = self
@@ -111,18 +117,17 @@ class Tray:
     # ---------- 菜单 ----------
 
     def set_menu(self, items: List[Dict[str, Any]]) -> "Tray":
-        """托盘菜单在 JadeView 3.x 已移除，此方法不再生效
+        """设置托盘菜单（JadeView 3.x 语义：右键托盘时弹出）
 
-        3.x 不再提供 ``tray_set_menu_items``，托盘右键菜单改由 3.x 的菜单方案处理：
-        在 ``on_click("right")`` 回调里按需弹出菜单，或由页面使用 Web SDK 的 Menu。
-        为兼容旧代码保留该签名，只输出一次告警。
+        3.x 没有常驻托盘菜单接口，这里把声明保存下来，在收到 ``right-click``
+        时用 ``Menu.popup`` 弹出。菜单项字段与 :meth:`jadeui.Menu.popup` 一致：
+        ``label`` / ``type``（normal/separator/checkbox/radio/submenu/group）/
+        ``children`` / ``on_click`` / ``disabled`` / ``checked`` / ``danger`` /
+        ``accelerator`` / ``icon_path`` / ``icon_codepoint``。
+
+        传入空列表表示不再弹出菜单。
         """
-        if not getattr(self, "_menu_warned", False):
-            logger.warning(
-                "JadeView 3.x 已移除托盘菜单接口，set_menu 不再生效；"
-                "请在托盘点击回调中按需弹出菜单（3.x 菜单方案）"
-            )
-            self._menu_warned = True
+        self._menu_items = list(items or [])
         return self
 
     # ---------- 事件 ----------
@@ -165,3 +170,11 @@ class Tray:
                     inst._click_callback(event)
                 except Exception as e:
                     logger.error(f"托盘点击回调异常: {e}")
+            # 3.x 没有常驻托盘菜单：右键时按声明弹出
+            if inst._menu_items and event in ("right-click", "double-click-right"):
+                try:
+                    from .menu import Menu
+
+                    Menu.popup(inst._menu_items)
+                except Exception as e:
+                    logger.error(f"托盘菜单弹出失败: {e}")

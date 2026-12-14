@@ -489,6 +489,11 @@ def build_menu_rows(
             | (2 if item.get("checked") else 0)
             | (4 if item.get("danger") else 0)
         )
+        # 旧托盘菜单的 group 是纯视觉分组：3.x 没有对应类型，
+        # 无子项时降级为禁用项，避免运行库拒绝无内容的子菜单。
+        if kind_name == "group" and not children:
+            kind = 0
+            flags |= 1
         row = JadeMenuItemDesc(
             item_id=item_id.encode("utf-8"),
             parent_id=parent_id.encode("utf-8") if parent_id else None,
