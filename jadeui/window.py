@@ -7,6 +7,7 @@ Window management for JadeUI applications.
 from __future__ import annotations
 
 import ctypes
+import inspect
 import logging
 import time
 from json import dumps as _json_dumps
@@ -121,6 +122,28 @@ def _extract_download(d: Dict) -> tuple:
     )
 
 
+def _extract_payload(d: Dict) -> tuple:
+    """把事件 payload 原样作为单个参数传给回调"""
+    return (d,)
+
+
+def _accepts_arguments(callback: Callable[..., Any]) -> bool:
+    """回调是否接受位置参数（用于给 window-closing 追加 payload 时保持兼容）"""
+    try:
+        parameters = inspect.signature(callback).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.kind
+        in (
+            parameter.POSITIONAL_ONLY,
+            parameter.POSITIONAL_OR_KEYWORD,
+            parameter.VAR_POSITIONAL,
+        )
+        for parameter in parameters
+    )
+
+
 # Event extractors mapping: event_name -> (extractor, pass_dict_if_no_extractor)
 _EVENT_EXTRACTORS: Dict[str, Callable[[Dict], tuple]] = {
     # Window events
@@ -130,7 +153,7 @@ _EVENT_EXTRACTORS: Dict[str, Callable[[Dict], tuple]] = {
     "window-fullscreen": _extract_fullscreen,  # v1.2+
     "window-focused": _extract_none,
     "window-blurred": _extract_none,
-    "window-closing": _extract_none,
+    "window-closing": _extract_payload,
     "window-created": _extract_none,
     "window-closed": _extract_none,
     "window-destroyed": _extract_none,
@@ -480,24 +503,32 @@ class Window(EventEmitter):
         return callback
 
     def on_closing(
-        self, callback: Callable[[], Union[bool, int, None]]
-    ) -> Callable[[], Union[bool, int, None]]:
+        self, callback: Callable[..., Union[bool, int, None]]
+    ) -> Callable[..., Union[bool, int, None]]:
         """Register a callback for window closing events.
 
         Return True or 1 to prevent the window from closing.
 
         Args:
             callback: Function to call when window is about to close.
+                可声明 ``payload`` 参数接收事件内容（如 ``{"source": "system"}``），
+                无参回调保持原有写法。
                 Returns: True/1 to prevent closing, False/0/None to allow.
 
         Example:
             @window.on_closing
-            def handle_closing():
-                if has_unsaved_changes:
-                    return True  # Prevent closing
+            def handle_closing(payload):
+                print("closing from", payload.get("source"))
                 return False  # Allow closing
         """
-        self._register_jade_on_event("window-closing", callback)
+        if _accepts_arguments(callback):
+            self._register_jade_on_event("window-closing", callback)
+        else:
+
+            def _closing_adapter(_payload: Optional[Dict[str, Any]] = None):
+                return callback()
+
+            self._register_jade_on_event("window-closing", _closing_adapter)
         return callback
 
     def on_state_changed(self, callback: Callable[[bool], Any]) -> Callable[[bool], Any]:
@@ -1596,24 +1627,60 @@ class Window(EventEmitter):
             return 0
         return System.clear_window_resources(int(self.id))
 
+    def set_titlebar_style(
+        self,
+        height: int = -1,
+        *,
+        background_color: Optional[str] = None,
+        foreground_color: Optional[str] = None,
+        button_background_color: Optional[str] = None,
+        button_hover_background_color: Optional[str] = None,
+        button_hover_foreground_color: Optional[str] = None,
+    ) -> "Window":
+        """设置 Windows 默认标题栏 / BarOverlay 的样式
+
+        Args:
+            height: ``-1`` 保持高度，``0`` 复位，``20~100`` 设置 DIP 高度
+            background_color: 标题栏底色
+            foreground_color: 标题与按钮字形颜色
+            button_background_color: 按钮底色
+            button_hover_background_color: 按钮悬浮底色
+            button_hover_foreground_color: 按钮悬浮字形颜色
+
+        颜色传 ``None`` 表示保持，传 ``""`` 表示复位。
+        """
+        if self.id is None or not self.dll_manager.has_function("set_titlebar_style"):
+            return self
+
+        def _color(value: Optional[str]) -> Optional[bytes]:
+            return value.encode("utf-8") if value else None
+
+        self.dll_manager.dll.set_titlebar_style(
+            self.id,
+            int(height),
+            _color(background_color),
+            _color(foreground_color),
+            _color(button_background_color),
+            _color(button_hover_background_color),
+            _color(button_hover_foreground_color),
+        )
+        return self
+
     def set_titlebar_overlay(
         self, height: int = 0, icon_color: str = "", hover_bg: str = ""
     ) -> "Window":
-        """设置标题栏覆盖层样式（Windows）
+        """设置标题栏覆盖层样式（兼容旧接口，映射到 :meth:`set_titlebar_style`）
 
         Args:
             height: 覆盖层高度（<=0 不修改）
             icon_color: 图标颜色十六进制（如 "#FFFFFF"）
             hover_bg: 悬浮背景色十六进制
         """
-        if self.id is not None and self.dll_manager.has_function("set_titlebar_style"):
-            self.dll_manager.set_titlebar_overlay_style(
-                self.id,
-                height,
-                icon_color.encode("utf-8") if icon_color else None,
-                hover_bg.encode("utf-8") if hover_bg else None,
-            )
-        return self
+        return self.set_titlebar_style(
+            height,
+            foreground_color=icon_color or None,
+            button_hover_background_color=hover_bg or None,
+        )
 
     def set_titlebar_components(
         self,

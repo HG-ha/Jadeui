@@ -29,6 +29,8 @@ from .types import (
     MessageBoxParams,
     NotificationParams,
     PermissionCallback,
+    ResourceCapabilities,
+    ResourceDeliveryInfo,
     TrayMenuItemDesc,
     WebViewBounds,
     WebViewBoundsResult,
@@ -660,6 +662,28 @@ class DLLManager:
             "get_japk_mount_capabilities",
             [ctypes.POINTER(JapkMountCapabilities)],
             i32,
+        )
+
+        # ---- 资源诊断 ----
+        self._try_bind(
+            "get_resource_capabilities",
+            [u32, ctypes.POINTER(ResourceCapabilities)],
+            i32,
+        )
+        self._try_bind(
+            "get_resource_delivery_info",
+            [
+                cp,
+                u32,
+                ctypes.POINTER(ResourceDeliveryInfo),
+                ctypes.c_size_t,
+            ],
+            i32,
+        )
+        self._try_bind(
+            "free_resource_delivery_info",
+            [ctypes.POINTER(ResourceDeliveryInfo)],
+            None,
         )
 
     def _bind_p3_functions(self) -> None:

@@ -170,22 +170,22 @@ class Menu:
 
             disabled = bool(it.get("disabled", False)) or it.get("enabled", True) is False
             flags = int(disabled) | (int(bool(it.get("checked", False))) << 1)
-            rows.append(
-                JadeContextMenuItemDesc(
-                    item_id=item_key.encode("utf-8"),
-                    parent_id=parent_id.encode("utf-8") if parent_id else None,
-                    label=str(label).encode("utf-8") if label else None,
-                    accelerator=(
-                        str(it["accelerator"]).encode("utf-8")
-                        if it.get("accelerator")
-                        else None
-                    ),
-                    # 3.x 把 WebView2 原生项统一成 role（如 copy / paste / reload）
-                    role=str(label).encode("utf-8") if is_native and label else None,
-                    kind=kind,
-                    flags=flags,
-                )
+            row = JadeContextMenuItemDesc(
+                item_id=item_key.encode("utf-8"),
+                parent_id=parent_id.encode("utf-8") if parent_id else None,
+                label=str(label).encode("utf-8") if label else None,
+                accelerator=(
+                    str(it["accelerator"]).encode("utf-8")
+                    if it.get("accelerator")
+                    else None
+                ),
+                # 3.x 把 WebView2 原生项统一成 role（如 copy / paste / reload）
+                role=str(label).encode("utf-8") if is_native and label else None,
+                kind=kind,
+                flags=flags,
             )
+            _apply_icon(row, it)
+            rows.append(row)
             if children:
                 rows.extend(cls._build_v3_items(children, item_key, depth + 1))
         return rows
@@ -431,6 +431,30 @@ _MENU_KIND_BY_NAME = {
 }
 
 
+def _apply_icon(desc: Any, item: MenuItemSpec) -> None:
+    """按声明填充菜单项图标
+
+    优先级：``icon_codepoint``（图标字体码点）> ``icon_data``（内嵌字节）>
+    ``icon_path``（PNG/ICO 或字体文件路径）。
+    """
+    codepoint = int(item.get("icon_codepoint") or 0)
+    data = item.get("icon_data")
+    path = item.get("icon_path")
+    if codepoint:
+        desc.icon.icon_codepoint = codepoint
+    elif data is not None:
+        payload = bytes(data)
+        buffer = ctypes.create_string_buffer(payload)
+        # 运行库在调用期间读取图标字节，引用随结构体一起保活
+        desc._icon_buffer = buffer
+        desc.icon.icon_data = ctypes.cast(buffer, ctypes.c_void_p)
+        desc.icon.icon_data_size = len(payload)
+    elif path:
+        encoded = str(path).encode("utf-8")
+        desc._icon_path = encoded
+        desc.icon.icon_path = encoded
+
+
 def build_menu_rows(
     items: List[MenuItemSpec],
     parent_id: Optional[str] = None,
@@ -465,20 +489,20 @@ def build_menu_rows(
             | (2 if item.get("checked") else 0)
             | (4 if item.get("danger") else 0)
         )
-        rows.append(
-            JadeMenuItemDesc(
-                item_id=item_id.encode("utf-8"),
-                parent_id=parent_id.encode("utf-8") if parent_id else None,
-                label=str(label).encode("utf-8") if label else None,
-                accelerator=(
-                    str(item["accelerator"]).encode("utf-8")
-                    if item.get("accelerator")
-                    else None
-                ),
-                kind=kind,
-                flags=flags,
-            )
+        row = JadeMenuItemDesc(
+            item_id=item_id.encode("utf-8"),
+            parent_id=parent_id.encode("utf-8") if parent_id else None,
+            label=str(label).encode("utf-8") if label else None,
+            accelerator=(
+                str(item["accelerator"]).encode("utf-8")
+                if item.get("accelerator")
+                else None
+            ),
+            kind=kind,
+            flags=flags,
         )
+        _apply_icon(row, item)
+        rows.append(row)
         if children:
             rows.extend(build_menu_rows(children, item_id, depth + 1))
     return rows

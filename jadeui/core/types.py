@@ -674,6 +674,33 @@ class JapkMountCapabilities(ctypes.Structure):
     ]
 
 
+class ResourceDeliveryInfo(ctypes.Structure):
+    """资源实际投递方式与回退原因（get_resource_delivery_info）
+
+    ``message`` 由运行库分配，需用 ``free_resource_delivery_info`` 释放。
+    """
+
+    _fields_ = [
+        ("mode", ctypes.c_uint32),
+        ("reason", ctypes.c_uint32),
+        ("native_error_code", ctypes.c_int32),
+        ("message", ctypes.c_void_p),
+    ]
+
+
+class ResourceCapabilities(ctypes.Structure):
+    """单个 WebView 的资源投递能力（get_resource_capabilities）"""
+
+    _fields_ = [
+        ("supported_modes", ctypes.c_uint32),
+        ("native_requires_private_view", ctypes.c_uint32),
+        ("native_requires_permanent", ctypes.c_uint32),
+        ("native_requires_dedicated_profile", ctypes.c_uint32),
+        ("native_registered", ctypes.c_uint32),
+        ("native_pending_cleanup", ctypes.c_uint32),
+    ]
+
+
 # 事件回调: void (*)(const JadeEvent*, void*)
 JadeEventCallback = _FUNCTYPE(None, ctypes.POINTER(JadeEvent), ctypes.c_void_p)
 
