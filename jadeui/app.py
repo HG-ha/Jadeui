@@ -74,6 +74,7 @@ class JadeUIApp(EventEmitter):
         self._log_file: Optional[str] = None
         self._data_directory: Optional[str] = None
         self._shutting_down = False
+        self._app_ready = False
         self._run_stop_event = threading.Event()
 
         # Callback references to prevent garbage collection
@@ -375,6 +376,7 @@ class JadeUIApp(EventEmitter):
         """Handle app-ready event"""
         try:
             if success == 1 and reason == "success":
+                self._app_ready = True
                 logger.info("JadeUI app ready")
                 self.emit("ready")
             else:
@@ -570,6 +572,14 @@ class JadeUIApp(EventEmitter):
             True if app is ready
         """
         return self._initialized
+
+    def is_app_ready(self) -> bool:
+        """是否已收到运行库的 app-ready（窗口/协议服务可安全创建）
+
+        ``JadeView_init`` 会立即返回并异步启动 GUI 线程，``app_signature``
+        等配置要等 app-ready 才生效，因此依赖这些配置的调用要等这个状态。
+        """
+        return self._app_ready
 
     @property
     def dev_tools_enabled(self) -> bool:

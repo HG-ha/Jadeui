@@ -17,6 +17,22 @@ from .exceptions import ServerError
 logger = logging.getLogger(__name__)
 
 
+def _expected_protocol_url(app_signature: Optional[str]) -> Optional[str]:
+    """推导 JadeView 3.x 的 JADE:// 域名（对应运行库 ``protocol_domain``）
+
+    域名格式为 ``<app_signature 规范化>.v``：非字母数字（除 ``-``）替换为 ``-``，
+    主机名统一小写。签名含非 ASCII 时返回 ``None``（交给运行库自己决定）。
+    """
+    if not app_signature or not app_signature.isascii():
+        return None
+    raw = "".join(
+        ch if (ch.isalnum() or ch == "-") else "-" for ch in app_signature
+    )
+    if not raw:
+        return None
+    return f"JADE://{raw.lower()}.v"
+
+
 class LocalServer:
     """Local protocol service for serving web content
 
@@ -46,6 +62,8 @@ class LocalServer:
         self._url: Optional[str] = None
         self._running = False
         self._memory_mode = False
+        # app-ready 前排队等待注册的协议服务参数
+        self._pending_protocol: Optional[tuple] = None
 
     def start(
         self,
@@ -120,6 +138,33 @@ class LocalServer:
         hot_reload: bool = False,
         allow_file_fallback: bool = True,
     ) -> str:
+        # JadeView 3.x: JADE:// 的域名由 app_signature 派生，而 app_signature
+        # 要等 app-ready 才写入运行库配置。提前注册会落到占位域名
+        # （JADE://jadeview.v），之后导航必定变成 chrome-error。
+        # 因此未就绪时先排队，等 app-ready 再真正注册，并立即返回预期 URL。
+        from .app import JadeUIApp
+
+        app = JadeUIApp.get_instance() or JadeUIApp()
+        if not app.is_ready():
+            app.initialize()
+
+        expected = _expected_protocol_url(getattr(app, "_app_signature", None))
+        if expected and not app.is_app_ready():
+            self._pending_protocol = (path_bytes, bool(hot_reload), allow_file_fallback)
+            app.on("ready", self._register_pending_protocol)
+            self._url = expected
+            self._running = True
+            logger.info(f"Local server queued until app-ready: {self._url}")
+            return self._url
+
+        return self._register_protocol(path_bytes, hot_reload, allow_file_fallback)
+
+    def _register_protocol(
+        self,
+        path_bytes: bytes,
+        hot_reload: bool = False,
+        allow_file_fallback: bool = True,
+    ) -> str:
         url_buffer = ctypes.create_string_buffer(256)
 
         result = self.dll_manager.set_protocol_service_path(
@@ -140,6 +185,22 @@ class LocalServer:
             return self._fallback_url()
 
         raise ServerError("set_protocol_service_path failed")
+
+    def _register_pending_protocol(self) -> None:
+        """app-ready 后把排队的协议服务真正注册到运行库"""
+        pending = self._pending_protocol
+        if not pending:
+            return
+        self._pending_protocol = None
+        path_bytes, hot_reload, allow_file_fallback = pending
+        try:
+            url = self._register_protocol(path_bytes, hot_reload, allow_file_fallback)
+        except ServerError as e:
+            logger.error(f"app-ready 后注册协议服务失败: {e}")
+            return
+        if url != self._url:
+            logger.warning(f"协议服务域名与预期不一致: 预期 {self._url}, 实际 {url}")
+        self._url = url
 
     def stop(self) -> None:
         """Stop the local server"""

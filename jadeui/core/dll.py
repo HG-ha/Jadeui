@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any, List, Optional
 
 from ..exceptions import DLLLoadError
 from .types import (
+    JADE_ABI_VERSION,
     FileDialogParams,
+    JadeAbiInfo,
+    JadeContextMenuItemDesc,
+    JadeWindowFeatures,
     MessageBoxParams,
     NotificationParams,
     TrayMenuItemDesc,
@@ -53,6 +57,7 @@ class DLLManager:
         self._loaded = False
         self._available_functions: set[str] = set()
         self._unavailable_functions: set[str] = set()
+        self.abi_version: Optional[int] = None
 
     def __init__(self, dll_path: Optional[str] = None):
         # __init__ is called after __new__, but we already initialized in _init_instance
@@ -118,6 +123,7 @@ class DLLManager:
             else:
                 self.dll = ctypes.CDLL(self.dll_path)
             self._bind_functions()
+            self._verify_abi()
             self._loaded = True
             logger.info(f"DLL loaded from: {self.dll_path}")
             if self._unavailable_functions:
@@ -161,6 +167,53 @@ class DLLManager:
             self._unavailable_functions.add(name)
             return False
 
+    def _verify_abi(self) -> None:
+        """校验运行库 ABI 与 SDK 结构体布局是否匹配
+
+        JadeView 3.x 起配置结构体带 ``struct_size`` / ``abi_version`` 头，
+        版本不符时调用会被静默拒绝（返回 0），所以加载阶段先做硬校验。
+        """
+        assert self.dll is not None
+
+        if not self.has_function("jade_get_abi_info"):
+            logger.warning(
+                "JadeView 运行库缺少 jade_get_abi_info，可能早于 3.x；"
+                "jadeui 已按 ABI 0x%08X 适配，配置结构可能被拒绝",
+                JADE_ABI_VERSION,
+            )
+            return
+
+        info = JadeAbiInfo()
+        result = self.dll.jade_get_abi_info(ctypes.byref(info), ctypes.sizeof(info))
+        if result != 0:
+            raise DLLLoadError(f"jade_get_abi_info failed with code {result}")
+
+        expected_bits = ctypes.sizeof(ctypes.c_void_p) * 8
+        if info.abi_version != JADE_ABI_VERSION or info.pointer_bits != expected_bits:
+            raise DLLLoadError(
+                "JadeView ABI mismatch: runtime reports "
+                f"0x{info.abi_version:08X}/{info.pointer_bits}bit, "
+                f"SDK expects 0x{JADE_ABI_VERSION:08X}/{expected_bits}bit"
+            )
+
+        options_size = ctypes.sizeof(WebViewWindowOptions)
+        settings_size = ctypes.sizeof(WebViewSettings)
+        if info.window_options_size < options_size or info.webview_settings_size < settings_size:
+            raise DLLLoadError(
+                "JadeView configuration layout mismatch: runtime "
+                f"{info.window_options_size}/{info.webview_settings_size}, "
+                f"SDK {options_size}/{settings_size}"
+            )
+
+        self.abi_version = info.abi_version
+        logger.info(
+            "JadeView ABI 0x%08X (%d bit) verified, options=%d settings=%d",
+            info.abi_version,
+            info.pointer_bits,
+            info.window_options_size,
+            info.webview_settings_size,
+        )
+
     def _bind_functions(self) -> None:
         """Bind all DLL functions with proper signatures"""
         dll = self.dll
@@ -201,7 +254,7 @@ class DLLManager:
         self._try_bind("jadeview_exit", [], ctypes.c_int)
         self._try_bind("cleanup_all_windows", [], ctypes.c_int)
 
-        # Window management
+        # Window management (JadeView 3.x: 增加 features 参数)
         self._try_bind(
             "create_webview_window",
             [
@@ -209,10 +262,21 @@ class DLLManager:
                 ctypes.c_uint32,
                 ctypes.POINTER(WebViewWindowOptions),
                 ctypes.POINTER(WebViewSettings),
+                ctypes.POINTER(JadeWindowFeatures),
             ],
             ctypes.c_uint32,
             required=True,
         )
+
+        # ABI 协商（3.x 起必需）
+        self._try_bind(
+            "jade_get_abi_info",
+            [ctypes.POINTER(JadeAbiInfo), ctypes.c_size_t],
+            ctypes.c_int,
+        )
+
+        # 窗口 ID -> 默认 WebView ID（3.x 部分接口改为按 WebView ID 调用）
+        self._try_bind("get_default_webview", [ctypes.c_uint32], ctypes.c_uint32)
 
         self._try_bind("close_window", [ctypes.c_uint32], ctypes.c_int, required=True)
 
@@ -303,6 +367,18 @@ class DLLManager:
         self._try_bind(
             "reload_webview_window",
             [ctypes.c_uint32],
+            ctypes.c_int,
+        )
+        # JadeView 3.x: 执行脚本改为按 WebView ID 的异步请求接口
+        self._try_bind(
+            "execute_webview_script",
+            [ctypes.c_uint32, ctypes.c_char_p],
+            ctypes.c_uint64,
+        )
+        # JadeView 3.x: 运行时修改标题栏样式（替代 set_window_frame_style）
+        self._try_bind(
+            "set_window_frame",
+            [ctypes.c_uint32, ctypes.c_char_p],
             ctypes.c_int,
         )
 
@@ -501,6 +577,13 @@ class DLLManager:
             [u32, ctypes.POINTER(u32), i32],
             i32,
         )
+        # JadeView 3.x 声明式右键菜单（按 WebView ID 设置模板）
+        self._try_bind(
+            "jade_webview_set_context_menu",
+            [u32, ctypes.POINTER(JadeContextMenuItemDesc), u32],
+            i32,
+        )
+        self._try_bind("jade_webview_clear_context_menu", [u32], i32)
 
         # ---- Global hotkeys ----
         self._try_bind("register_global_hotkey", [u32, u32], u32)
@@ -523,6 +606,12 @@ class DLLManager:
         self._try_bind("clear_browsing_data", [u32], i32)
         self._try_bind("show_about_dialog", [u32], i32)
         self._try_bind("set_titlebar_overlay_style", [u32, i32, cp, cp], i32)
+        # JadeView 3.x 的标题栏样式接口（高度 + 5 个颜色）
+        self._try_bind(
+            "set_titlebar_style",
+            [u32, i32, cp, cp, cp, cp, cp],
+            i32,
+        )
         self._try_bind(
             "create_borderless_webview_window",
             [cp, ctypes.POINTER(WebViewSettings)],
@@ -586,6 +675,121 @@ class DLLManager:
         self._try_bind("register_resource", [cp, u32, u32, cp, sz], i32)
         self._try_bind("unregister_resource", [cp], i32)
         self._try_bind("clear_window_resources", [u32], i32)
+
+    # ==================== JadeView 3.x 兼容包装 ====================
+    # 3.x 把部分接口从「窗口 ID」改为「WebView ID」，并移除了一些旧函数。
+    # jadeui 上层始终传窗口 ID，这里统一解析到窗口的默认 WebView，保持旧签名。
+
+    def _default_webview_id(self, window_id: int) -> int:
+        """把窗口 ID 解析为该窗口的默认 WebView ID
+
+        WebView 尚未创建时（创建请求是异步的）回退到窗口 ID，
+        与 2.x 的行为一致。
+        """
+        if not window_id or self.dll is None or not self.has_function("get_default_webview"):
+            return window_id
+        try:
+            webview_id = int(self.dll.get_default_webview(window_id))
+        except Exception as e:  # pragma: no cover - 运行库异常时保守回退
+            logger.debug(f"get_default_webview failed: {e}")
+            return window_id
+        return webview_id or window_id
+
+    def send_ipc_message(self, window_id: int, message_type: bytes, message_content: bytes) -> int:
+        """发送 IPC 消息（3.x 按 WebView ID 发送）"""
+        webview_id = self._default_webview_id(window_id)
+        return self.dll.send_ipc_message(webview_id, message_type, message_content)
+
+    def navigate_to_url(
+        self,
+        window_id: int,
+        url: bytes,
+        headers_json: Optional[bytes] = None,
+    ) -> int:
+        """导航到 URL（3.x 按 WebView ID 导航）"""
+        webview_id = self._default_webview_id(window_id)
+        return self.dll.navigate_to_url(webview_id, url, headers_json)
+
+    def reload_webview_window(self, window_id: int) -> int:
+        """刷新页面（3.x 按 WebView ID 刷新）"""
+        return self.dll.reload_webview_window(self._default_webview_id(window_id))
+
+    def execute_javascript(self, window_id: int, script: bytes) -> int:
+        """执行 JavaScript
+
+        3.x 用 ``execute_webview_script`` 取代 ``execute_javascript``，
+        返回异步请求 ID（0 表示失败）。
+        """
+        if not self.has_function("execute_webview_script"):
+            logger.warning("execute_webview_script 不可用，无法执行 JavaScript")
+            return 0
+        return self.dll.execute_webview_script(self._default_webview_id(window_id), script)
+
+    def set_webview_zoom(self, window_id: int, level: Any) -> int:
+        """设置 WebView 缩放（3.x 按 WebView ID 设置）"""
+        return self.dll.set_webview_zoom(self._default_webview_id(window_id), level)
+
+    def get_webview_url(self, window_id: int, buffer: Any, buffer_size: int) -> int:
+        """读取当前 URL（3.x 按 WebView ID 查询）"""
+        return self.dll.get_webview_url(self._default_webview_id(window_id), buffer, buffer_size)
+
+    def open_devtools(self, window_id: int) -> int:
+        """打开开发者工具（3.x 按 WebView ID 打开）"""
+        return self.dll.open_devtools(self._default_webview_id(window_id))
+
+    def close_devtools(self, window_id: int) -> int:
+        """关闭开发者工具（3.x 按 WebView ID 关闭）"""
+        return self.dll.close_devtools(self._default_webview_id(window_id))
+
+    def is_devtools_open(self, window_id: int) -> int:
+        """查询开发者工具状态（3.x 按 WebView ID 查询）"""
+        return self.dll.is_devtools_open(self._default_webview_id(window_id))
+
+    def clear_browsing_data(self, window_id: int) -> int:
+        """清理浏览数据（3.x 按 WebView ID 清理）"""
+        return self.dll.clear_browsing_data(self._default_webview_id(window_id))
+
+    def set_window_frame_style(self, window_id: int, style: bytes) -> int:
+        """设置窗口边框样式（把 2.x 的 frame_style 映射到 3.x set_window_frame）"""
+        if not self.has_function("set_window_frame"):
+            logger.warning("set_window_frame 不可用，无法修改窗口边框样式")
+            return 0
+        if isinstance(style, bytes):
+            style = style.decode("utf-8", "replace")
+        mapping = {
+            "normal": "default",
+            "no-titlebar": "hidden",
+            "title-overlay": "BarOverlay",
+            "default": "default",
+            "hidden": "hidden",
+            "BarOverlay": "BarOverlay",
+            "BarOverlay_Rounded": "BarOverlay_Rounded",
+        }
+        if style == "borderless":
+            logger.warning("3.x 不支持运行时切换无边框，borderless 仅能在创建窗口时指定")
+            return 0
+        return self.dll.set_window_frame(window_id, mapping.get(style, "default").encode("utf-8"))
+
+    def set_titlebar_overlay_style(
+        self,
+        window_id: int,
+        height: int,
+        icon_color: Optional[bytes] = None,
+        hover_bg: Optional[bytes] = None,
+    ) -> int:
+        """设置标题栏覆盖层样式（映射到 3.x set_titlebar_style）"""
+        if not self.has_function("set_titlebar_style"):
+            logger.warning("set_titlebar_style 不可用，无法修改标题栏覆盖层")
+            return 0
+        return self.dll.set_titlebar_style(
+            window_id,
+            int(height),
+            None,
+            icon_color,
+            None,
+            hover_bg,
+            None,
+        )
 
     def is_loaded(self) -> bool:
         """Check if DLL is loaded"""

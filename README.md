@@ -33,7 +33,9 @@ JadeUI 是 [JadeView](https://jade.run) 的 Python SDK，让你可以使用 Pyth
 - **窗口集成增强** - 不进任务栏、不抢焦点、窗口层级、HWND 反查窗口 ID (v2.3.0+)
 - **打包体积** - 极小的依赖，打包后体积仅有8MB左右
 
-> 本版本对应 JadeView 原生 **v2.3.0 (Build 26G02)**。从 2.2.4 升级的变更与实机验收结果详见 [docs/UPGRADE_v2.3.0.md](docs/UPGRADE_v2.3.0.md)。
+> 本版本对应 JadeView 原生 **v3.3.0 (Build 26L10, ABI 0x00030004)**。
+> 3.x 移除了命令式菜单 API 与页面自动注入的 `window.jade`，SDK 内部已做兼容：
+> 右键菜单改走声明式模板，`jade.invoke` / `jade.on` 由注入的兼容桥继续可用。
 
 ## 安装
 

@@ -114,27 +114,133 @@ def rgba_to_hex(color: object) -> Optional[bytes]:
     raise TypeError(f"Unsupported background_color type: {type(color)!r}")
 
 
-class WebViewWindowOptions(ctypes.Structure):
-    """WebView window configuration options
+# ==================== JadeView 3.x ABI ====================
 
-    字段顺序与 JadeView 2.3.0 原生头文件 ``WebViewWindowOptions`` 完全一致。
+# 对应 JadeView.h 的 JADE_ABI_VERSION（JadeView 3.3 / ABI 0x00030004）。
+# 3.x 起所有配置结构体都以 struct_size + abi_version 开头，缺一不可。
+JADE_ABI_VERSION = 0x00030004
 
-    与 1.x 的破坏性变更:
-        - ``remove_titlebar`` + ``borderless`` 合并为单一 ``frame_style``
-          ("normal" / "no-titlebar" / "borderless" / "title-overlay")
-        - ``background_color`` 由 RGBA 结构体改为 ``#RRGGBBAA`` 字符串指针
-        - 移除 ``no_center``
-        - 新增 ``auto_save_state``
-        - 2.3.0-beta.6 末尾追加 ``skip_taskbar`` / ``no_activate``
+# jadeui 的 frame_style -> (noframe, title_bar_style)
+_FRAME_STYLE_MAP = {
+    "normal": (0, None),
+    "no-titlebar": (0, b"hidden"),
+    "borderless": (1, None),
+    "title-overlay": (0, b"BarOverlay"),
+}
+
+
+class JadeAbiInfo(ctypes.Structure):
+    """运行库 ABI 信息（jade_get_abi_info）"""
+
+    _fields_ = [
+        ("abi_version", ctypes.c_uint32),
+        ("pointer_bits", ctypes.c_uint32),
+        ("window_options_size", ctypes.c_uint32),
+        ("webview_settings_size", ctypes.c_uint32),
+    ]
+
+
+class JadeSplashOptions(ctypes.Structure):
+    """窗口启动闪屏选项（JadeView 3.x，可选）
+
+    颜色为 ``0xAARRGGBB``；``flags`` bit0 置位表示禁用闪屏。
     """
 
     _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("logo_path", ctypes.c_char_p),
+        ("logo_data", ctypes.c_void_p),
+        ("logo_data_size", ctypes.c_size_t),
+        ("background_color", ctypes.c_uint32),
+        ("accent_color", ctypes.c_uint32),
+        ("minimum_ms", ctypes.c_uint32),
+    ]
+
+    def __init__(
+        self,
+        logo_path: Optional[bytes] = None,
+        logo_data: Optional[bytes] = None,
+        background_color: int = 0,
+        accent_color: int = 0,
+        minimum_ms: int = 0,
+        enabled: bool = True,
+    ):
+        super().__init__()
+        self.struct_size = ctypes.sizeof(type(self))
+        self.abi_version = JADE_ABI_VERSION
+        self.flags = 0 if enabled else 1
+        self.background_color = background_color
+        self.accent_color = accent_color
+        self.minimum_ms = minimum_ms
+        if logo_path is not None:
+            self.logo_path = logo_path
+        if logo_data is not None:
+            data = bytes(logo_data)
+            self._logo_buffer = ctypes.create_string_buffer(data)
+            self.logo_data = ctypes.cast(self._logo_buffer, ctypes.c_void_p)
+            self.logo_data_size = len(data)
+
+
+class JadeWindowFeatures(ctypes.Structure):
+    """窗口附加特性（JadeView 3.x）
+
+    ``content_protection`` / ``auto_save_state`` 从 ``WebViewWindowOptions``
+    移到这里，创建窗口时作为独立参数传入；传 ``None`` 表示特性全部默认关闭。
+    """
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
+        ("content_protection", ctypes.c_int),
+        ("auto_save_state", ctypes.c_int),
+        ("splash", ctypes.POINTER(JadeSplashOptions)),
+        ("corner_radius", ctypes.c_uint32),
+    ]
+
+    def __init__(
+        self,
+        content_protection: bool = False,
+        auto_save_state: bool = False,
+        splash: Optional["JadeSplashOptions"] = None,
+        corner_radius: int = 0,
+    ):
+        super().__init__()
+        self.struct_size = ctypes.sizeof(type(self))
+        self.abi_version = JADE_ABI_VERSION
+        self.content_protection = int(content_protection)
+        self.auto_save_state = int(auto_save_state)
+        self.corner_radius = int(corner_radius)
+        if splash is not None:
+            # 防止闪屏配置在创建调用返回前被回收
+            self.splash_options = splash
+            self.splash = ctypes.pointer(splash)
+
+
+class WebViewWindowOptions(ctypes.Structure):
+    """WebView window configuration options
+
+    字段顺序与 JadeView 3.x 原生头文件 ``WebViewWindowOptions`` 完全一致。
+
+    与 2.x 的破坏性变更（jadeui 参数保持不变，内部做映射）:
+        - 头部新增 ``struct_size`` / ``abi_version``
+        - ``frame_style`` 拆分为 ``noframe`` + ``title_bar_style``
+        - ``content_protection`` / ``auto_save_state`` 移到 ``JadeWindowFeatures``
+        - 新增 ``background_material`` / ``titlebar_back`` / ``titlebar_refresh``
+          / ``titlebar_icon``
+    """
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
         ("title", ctypes.c_char_p),
         ("width", ctypes.c_int),
         ("height", ctypes.c_int),
         ("resizable", ctypes.c_int),
-        # normal / no-titlebar / borderless / title-overlay
-        ("frame_style", ctypes.c_char_p),
+        ("noframe", ctypes.c_int),  # 1=无边框
+        # default / hidden / BarOverlay / BarOverlay_Rounded；NULL=default
+        ("title_bar_style", ctypes.c_char_p),
         ("transparent", ctypes.c_int),
         ("background_color", ctypes.c_char_p),  # "#RRGGBBAA"
         ("always_on_top", ctypes.c_int),
@@ -152,10 +258,13 @@ class WebViewWindowOptions(ctypes.Structure):
         ("focus", ctypes.c_int),
         ("hide_window", ctypes.c_int),
         ("use_page_icon", ctypes.c_int),
-        ("content_protection", ctypes.c_int),  # 内容保护（禁止截图）
-        ("auto_save_state", ctypes.c_int),  # JadeView 2.x: 自动保存窗口状态
-        ("skip_taskbar", ctypes.c_int),  # JadeView 2.3: 不进任务栏/Alt-Tab
-        ("no_activate", ctypes.c_int),  # JadeView 2.3: 显示/点击时不抢焦点
+        ("skip_taskbar", ctypes.c_int),  # 不进任务栏/Alt-Tab
+        ("no_activate", ctypes.c_int),  # 显示/点击时不抢焦点
+        # default / mica / micaAlt / jademica / acrylic；NULL=默认
+        ("background_material", ctypes.c_char_p),
+        ("titlebar_back", ctypes.c_int),
+        ("titlebar_refresh", ctypes.c_int),
+        ("titlebar_icon", ctypes.c_int),
     ]
 
     def __init__(
@@ -186,63 +295,117 @@ class WebViewWindowOptions(ctypes.Structure):
         auto_save_state: bool = False,
         skip_taskbar: bool = False,
         no_activate: bool = False,
+        noframe: Optional[int] = None,
+        title_bar_style: Optional[bytes] = None,
+        background_material: Optional[bytes] = None,
+        titlebar_back: int = 1,
+        titlebar_refresh: int = 1,
+        titlebar_icon: int = 1,
     ):
-        super().__init__(
-            title,
-            width,
-            height,
-            int(resizable),
-            frame_style,
-            int(transparent),
-            background_color,
-            int(always_on_top),
-            theme,
-            int(maximized),
-            int(maximizable),
-            int(minimizable),
-            x,
-            y,
-            min_width,
-            min_height,
-            max_width,
-            max_height,
-            int(fullscreen),
-            int(focus),
-            int(hide_window),
-            int(use_page_icon),
-            int(content_protection),
-            int(auto_save_state),
-            int(skip_taskbar),
-            int(no_activate),
+        super().__init__()
+        self.struct_size = ctypes.sizeof(type(self))
+        self.abi_version = JADE_ABI_VERSION
+
+        if isinstance(frame_style, str):
+            frame_style = frame_style.encode("utf-8")
+        mapped_noframe, mapped_style = _FRAME_STYLE_MAP.get(
+            (frame_style or b"normal").decode("utf-8", "replace"),
+            (0, None),
         )
+
+        self.title = title
+        self.width = width
+        self.height = height
+        self.resizable = int(resizable)
+        self.noframe = int(mapped_noframe if noframe is None else noframe)
+        self.title_bar_style = mapped_style if title_bar_style is None else title_bar_style
+        self.transparent = int(transparent)
+        self.background_color = background_color
+        self.always_on_top = int(always_on_top)
+        self.theme = theme
+        self.maximized = int(maximized)
+        self.maximizable = int(maximizable)
+        self.minimizable = int(minimizable)
+        self.x = x
+        self.y = y
+        self.min_width = min_width
+        self.min_height = min_height
+        self.max_width = max_width
+        self.max_height = max_height
+        self.fullscreen = int(fullscreen)
+        self.focus = int(focus)
+        self.hide_window = int(hide_window)
+        self.use_page_icon = int(use_page_icon)
+        self.skip_taskbar = int(skip_taskbar)
+        self.no_activate = int(no_activate)
+        self.background_material = background_material
+        self.titlebar_back = int(titlebar_back)
+        self.titlebar_refresh = int(titlebar_refresh)
+        self.titlebar_icon = int(titlebar_icon)
+
+        # 3.x 已移入 JadeWindowFeatures；保留为 Python 属性，
+        # 便于 Window 构造 features 或旧调用方读取。
+        self.content_protection = int(content_protection)
+        self.auto_save_state = int(auto_save_state)
+        self.frame_style = frame_style
+
+    def to_features(self) -> JadeWindowFeatures:
+        """按本选项生成创建窗口所需的 ``JadeWindowFeatures``"""
+        return JadeWindowFeatures(
+            content_protection=bool(self.content_protection),
+            auto_save_state=bool(self.auto_save_state),
+        )
+
+
+def _merge_origins(*values: Optional[bytes]) -> Optional[bytes]:
+    """把 2.x 的来源白名单参数合并为 3.x 的 ``ipc_allowed_origins``"""
+    origins: list = []
+    for value in values:
+        if not value:
+            continue
+        text = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+        for part in text.replace(";", ",").split(","):
+            item = part.strip()
+            if item and item not in origins:
+                origins.append(item)
+    return ",".join(origins).encode("utf-8") if origins else None
 
 
 class WebViewSettings(ctypes.Structure):
     """WebView behavior settings
 
-    字段顺序与 JadeView 2.2.4 原生头文件 ``WebViewSettings`` 完全一致。
+    字段顺序与 JadeView 3.x 原生头文件 ``WebViewSettings`` 完全一致。
 
-    与 1.x 的破坏性变更:
-        - ``disable_right_click`` 改为 ``allow_right_click``（语义反转：1=允许）
-        - 新增 ``cors_whitelist`` / ``autofill`` / ``general_autofill_enabled`` /
-          ``incognito`` / ``disable_clipboard`` / ``proxy_url`` / ``focused``
+    与 2.x 的破坏性变更（jadeui 参数保持不变，内部做映射）:
+        - 头部新增 ``struct_size`` / ``abi_version``
+        - ``ua`` 更名为 ``user_agent``
+        - ``postmessage_whitelist`` + ``cors_whitelist`` 合并为 ``ipc_allowed_origins``
+        - ``autofill`` 更名为 ``password_autofill``
+        - ``general_autofill_enabled`` 更名为 ``form_autofill``
+        - 新增 ``profile_name`` / ``devtools`` / ``zoom_factor`` / ``background_color``
     """
 
     _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("abi_version", ctypes.c_uint32),
         ("autoplay", ctypes.c_int),
+        # 0/2=引擎默认，1=禁用后台定时器节流
         ("background_throttling", ctypes.c_int),
         ("allow_right_click", ctypes.c_int),  # 1=允许右键菜单, 0=禁用
-        ("ua", ctypes.c_char_p),
+        ("user_agent", ctypes.c_char_p),
         ("preload_js", ctypes.c_char_p),
         ("allow_fullscreen", ctypes.c_int),
-        ("postmessage_whitelist", ctypes.c_char_p),  # 单个域名
-        ("cors_whitelist", ctypes.c_char_p),  # 逗号分隔多个域名
-        ("autofill", ctypes.c_int),  # 账号/密码自动填充
-        ("general_autofill_enabled", ctypes.c_int),  # 通用表单自动填充
+        ("ipc_allowed_origins", ctypes.c_char_p),  # 逗号或分号分隔的来源白名单
+        ("password_autofill", ctypes.c_int),  # 账号/密码自动填充
+        ("form_autofill", ctypes.c_int),  # 通用表单自动填充
         ("incognito", ctypes.c_int),  # 无痕模式
         ("disable_clipboard", ctypes.c_int),  # 禁用剪贴板读写
         ("proxy_url", ctypes.c_char_p),  # 代理 URL，如 "http://host:port"
         ("focused", ctypes.c_int),  # 初始是否自动获取焦点
+        ("profile_name", ctypes.c_char_p),  # Linux 命名 Profile
+        ("devtools", ctypes.c_int),  # 0=跟随全局 devmod, 1=启用, 2=禁用
+        ("zoom_factor", ctypes.c_double),  # 0=默认 1.0
+        ("background_color", ctypes.c_char_p),  # "#RRGGBB" / "#RRGGBBAA"
     ]
 
     def __init__(
@@ -261,23 +424,93 @@ class WebViewSettings(ctypes.Structure):
         disable_clipboard: bool = False,
         proxy_url: Optional[bytes] = None,
         focused: bool = True,
+        profile_name: Optional[bytes] = None,
+        devtools: int = 0,
+        zoom_factor: float = 0.0,
+        background_color: Optional[bytes] = None,
     ):
-        super().__init__(
-            int(autoplay),
-            int(background_throttling),
-            int(allow_right_click),
-            ua,
-            preload_js,
-            int(allow_fullscreen),
-            postmessage_whitelist,
-            cors_whitelist,
-            int(autofill),
-            int(general_autofill_enabled),
-            int(incognito),
-            int(disable_clipboard),
-            proxy_url,
-            int(focused),
-        )
+        super().__init__()
+        self.struct_size = ctypes.sizeof(type(self))
+        self.abi_version = JADE_ABI_VERSION
+        self.autoplay = int(autoplay)
+        self.background_throttling = int(background_throttling)
+        self.allow_right_click = int(allow_right_click)
+        self.user_agent = ua
+        self.preload_js = preload_js
+        self.allow_fullscreen = int(allow_fullscreen)
+        self.ipc_allowed_origins = _merge_origins(postmessage_whitelist, cors_whitelist)
+        self.password_autofill = int(autofill)
+        self.form_autofill = int(general_autofill_enabled)
+        self.incognito = int(incognito)
+        self.disable_clipboard = int(disable_clipboard)
+        self.proxy_url = proxy_url
+        self.focused = int(focused)
+        self.profile_name = profile_name
+        self.devtools = int(devtools)
+        self.zoom_factor = float(zoom_factor)
+        self.background_color = background_color
+
+        # 兼容旧代码按 2.x 字段名读取
+        self.ua = ua
+        self.postmessage_whitelist = postmessage_whitelist
+        self.cors_whitelist = cors_whitelist
+        self.autofill = int(autofill)
+        self.general_autofill_enabled = int(general_autofill_enabled)
+
+
+# ==================== Menus (JadeView 3.x) ====================
+
+
+class JadeMenuIconDesc(ctypes.Structure):
+    """菜单项图标（3.x）：图片路径、内嵌字节，或图标字体码点"""
+
+    _fields_ = [
+        ("icon_path", ctypes.c_char_p),
+        ("icon_data", ctypes.c_void_p),
+        ("icon_data_size", ctypes.c_size_t),
+        ("icon_codepoint", ctypes.c_uint32),
+    ]
+
+
+class JadeContextMenuItemDesc(ctypes.Structure):
+    """网页右键菜单模板项（3.x）
+
+    ``kind``: 0=命令, 1=子菜单, 2=分隔线, 3=复选, 4=单选。
+    ``flags``: bit0=禁用, bit1=选中, bit2=危险色。
+    不带 ``role`` 的项被点击后触发 ``context-menu-click`` 事件。
+    """
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("id", ctypes.c_char_p),
+        ("parent_id", ctypes.c_char_p),
+        ("label", ctypes.c_char_p),
+        ("accelerator", ctypes.c_char_p),
+        ("role", ctypes.c_char_p),
+        ("kind", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("icon", JadeMenuIconDesc),
+    ]
+
+    def __init__(
+        self,
+        item_id: bytes,
+        parent_id: Optional[bytes] = None,
+        label: Optional[bytes] = None,
+        accelerator: Optional[bytes] = None,
+        role: Optional[bytes] = None,
+        kind: int = 0,
+        flags: int = 0,
+    ):
+        super().__init__()
+        self.struct_size = ctypes.sizeof(type(self))
+        self.id = item_id
+        self.parent_id = parent_id
+        self.label = label
+        self.accelerator = accelerator
+        self.role = role
+        self.kind = int(kind)
+        self.flags = int(flags)
 
 
 # ==================== Dialog Params (v1.3.0+) ====================

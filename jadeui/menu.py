@@ -1,11 +1,12 @@
 """
 JadeUI Native Menu / Context Menu API
 
-原生菜单与右键菜单 (JadeView 2.x)。
+原生右键菜单（JadeView 3.x 声明式模板）。
 
-官方约定：菜单项须在 ``context-menu`` 事件回调内创建，再调用
-``jade_set_context_menu_items``；提前创建会失败（返回 0）。
-本模块在收到右键事件时再按声明构建菜单。
+3.x 移除了命令式菜单项 API（``jade_menu_item_create`` 等），改为一次性提交
+菜单模板：``jade_webview_set_context_menu(webview_id, items, count)``。
+本模块把 jadeui 的声明式列表转换成模板并挂到窗口的默认 WebView，
+点击由运行库通过 ``context-menu-click`` 事件回传。
 
 Example:
     from jadeui import Menu, Window
@@ -15,7 +16,7 @@ Example:
     Menu.attach_context_menu(win, [
         {"label": "刷新", "on_click": lambda: win.reload()},
         {"type": "separator"},
-        {"type": "native", "label": "copy"},  # WebView2 原生项 (kind=5)
+        {"type": "native", "label": "copy"},  # 原生角色 (role)
         {"label": "开发者工具", "on_click": lambda: win.open_devtools()},
         {"label": "更多", "children": [
             {"label": "关于", "on_click": lambda: win.show_about()},
@@ -32,7 +33,10 @@ import logging
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from .core import DLLManager
-from .core.types import GenericWindowEventCallback
+from .core.types import (
+    GenericWindowEventCallback,
+    JadeContextMenuItemDesc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +59,25 @@ _KIND_BY_NAME = {
     "default": KIND_NATIVE,
 }
 
+# JadeView 3.x 声明式菜单 kind 取值：0 命令 / 1 子菜单 / 2 分隔线 / 3 复选 / 4 单选
+_V3_KIND_BY_NAME = {
+    "normal": 0,
+    "separator": 2,
+    "divider": 2,
+    "checkbox": 3,
+    "radio": 4,
+    "submenu": 1,
+}
+
 MenuItemSpec = Dict[str, Any]
 MenuItems = Union[List[MenuItemSpec], Callable[[dict], List[MenuItemSpec]]]
 
 
 class Menu:
-    """原生菜单管理（JadeView 2.x）
+    """原生右键菜单管理（JadeView 3.x）
 
-    使用 :meth:`attach_context_menu` 声明菜单；真正的 ``jade_menu_item_create``
-    在 ``context-menu`` 回调里执行，符合官方流程。
+    使用 :meth:`attach_context_menu` 声明菜单；本模块把声明转换成 3.x 的
+    ``JadeContextMenuItemDesc`` 模板，挂到窗口默认 WebView 上。
     """
 
     KIND_NORMAL = KIND_NORMAL
@@ -73,10 +87,10 @@ class Menu:
     KIND_SUBMENU = KIND_SUBMENU
     KIND_NATIVE = KIND_NATIVE
 
-    _callbacks: Dict[int, Callable[[], None]] = {}  # item_id -> 回调
-    _window_menus: Dict[int, List[int]] = {}  # window_id -> 上次创建的 menu_id
-    _window_specs: Dict[int, MenuItems] = {}  # window_id -> 菜单声明
+    _callbacks: Dict[str, Callable[[], None]] = {}  # item_id -> 回调
+    _window_specs: Dict[int, List[MenuItemSpec]] = {}  # window_id -> 菜单声明
     _pending: Dict[int, tuple] = {}  # id(window_obj) -> (window, specs)
+    _applied: Dict[int, bool] = {}  # window_id -> 模板已挂载
     _event_registered: bool = False
     _cb_refs: List[Any] = []
     _next_item_id: int = 1000
@@ -99,93 +113,82 @@ class Menu:
         checked: bool = False,
         item_id: Optional[int] = None,
     ) -> int:
-        """创建一个菜单项，返回 menu_id（0=失败）
+        """已废弃：JadeView 3.x 移除了命令式菜单项 API
 
-        注意：按官方文档，应在 ``context-menu`` 回调内调用；
-        应用层一般使用 :meth:`attach_context_menu` 即可。
+        3.x 改为声明式模板（``jade_webview_set_context_menu`` 等），
+        请改用 :meth:`attach_context_menu`。
         """
-        dll = cls._dll()
-        if not dll.has_function("jade_menu_item_create"):
-            logger.warning("jade_menu_item_create 不可用，需要 JadeView 2.x")
-            return 0
-
-        if item_id is None:
-            cls._next_item_id += 1
-            item_id = cls._next_item_id
-
-        menu_id = int(
-            dll.jade_menu_item_create(
-                label.encode("utf-8"),
-                int(kind),
-                int(parent_menu_id),
-                int(item_id),
-            )
+        logger.warning(
+            "create_item 在 JadeView 3.x 已不可用，请改用 Menu.attach_context_menu"
         )
-        if not menu_id:
-            logger.debug(
-                "jade_menu_item_create 返回 0 (label=%r kind=%s parent=%s)",
-                label,
-                kind,
-                parent_menu_id,
-            )
-            return 0
-
-        if on_click is not None and kind != KIND_NATIVE:
-            cls._callbacks[int(item_id)] = on_click
-            cls._ensure_event_handler()
-        if not enabled and kind != KIND_NATIVE:
-            dll.jade_menu_item_set_enabled(menu_id, 0)
-        if checked and kind in (KIND_CHECKBOX, KIND_RADIO):
-            dll.jade_menu_item_set_checked(menu_id, 1)
-        return menu_id
+        return 0
 
     @classmethod
     def set_enabled(cls, menu_id: int, enabled: bool = True) -> bool:
-        dll = cls._dll()
-        if not dll.has_function("jade_menu_item_set_enabled"):
-            return False
-        return dll.jade_menu_item_set_enabled(menu_id, 1 if enabled else 0) == 1
+        logger.warning("set_enabled 在 JadeView 3.x 已不可用（菜单为声明式模板）")
+        return False
 
     @classmethod
     def set_checked(cls, menu_id: int, checked: bool = True) -> bool:
-        dll = cls._dll()
-        if not dll.has_function("jade_menu_item_set_checked"):
-            return False
-        return dll.jade_menu_item_set_checked(menu_id, 1 if checked else 0) == 1
+        logger.warning("set_checked 在 JadeView 3.x 已不可用（菜单为声明式模板）")
+        return False
 
     @classmethod
     def destroy(cls, menu_id: int) -> bool:
-        dll = cls._dll()
-        if not dll.has_function("jade_menu_item_destroy"):
-            return False
-        return dll.jade_menu_item_destroy(menu_id) == 1
+        logger.warning("destroy 在 JadeView 3.x 已不可用（菜单为声明式模板）")
+        return False
 
     @classmethod
-    def _build_items(cls, items: List[MenuItemSpec], parent_menu_id: int = 0) -> List[int]:
-        """在 context-menu 回调内递归构建菜单项，返回该层级的 menu_id 列表。"""
-        ids: List[int] = []
+    def _build_v3_items(
+        cls,
+        items: List[MenuItemSpec],
+        parent_id: Optional[str] = None,
+        depth: int = 0,
+    ) -> List[JadeContextMenuItemDesc]:
+        """把 jadeui 菜单声明转换成 3.x 的 JadeContextMenuItemDesc 列表"""
+        if depth > 3:
+            raise ValueError("菜单最多支持 3 层子菜单")
+
+        rows: List[JadeContextMenuItemDesc] = []
         for it in items:
             children = it.get("children")
             t = it.get("type")
             if t is None:
                 t = "submenu" if children else "normal"
-            kind = _KIND_BY_NAME.get(str(t), KIND_NORMAL)
-            # native 项：label 填 WebView2 Name（如 copy / reload）
-            label = it.get("label", "") or it.get("name", "")
-            mid = cls.create_item(
-                label=label,
-                on_click=it.get("on_click"),
-                kind=kind,
-                parent_menu_id=parent_menu_id,
-                enabled=not it.get("disabled", False),
-                checked=bool(it.get("checked", False)),
-                item_id=it.get("item_id"),
+            kind_name = str(t)
+            is_native = kind_name in ("native", "default")
+            kind = 1 if children else _V3_KIND_BY_NAME.get(
+                "normal" if is_native else kind_name, 0
             )
-            if mid and children:
-                cls._build_items(children, mid)
-            if mid:
-                ids.append(mid)
-        return ids
+            label = it.get("label", "") or it.get("name", "")
+
+            cls._next_item_id += 1
+            item_key = str(it.get("item_id") or f"jadeui-{cls._next_item_id}")
+            callback = it.get("on_click")
+            if callback is not None and not is_native:
+                cls._callbacks[item_key] = callback
+
+            disabled = bool(it.get("disabled", False)) or it.get("enabled", True) is False
+            flags = int(disabled) | (int(bool(it.get("checked", False))) << 1)
+            rows.append(
+                JadeContextMenuItemDesc(
+                    item_id=item_key.encode("utf-8"),
+                    parent_id=parent_id.encode("utf-8") if parent_id else None,
+                    label=str(label).encode("utf-8") if label else None,
+                    accelerator=(
+                        str(it["accelerator"]).encode("utf-8")
+                        if it.get("accelerator")
+                        else None
+                    ),
+                    # 3.x 把 WebView2 原生项统一成 role（如 copy / paste / reload）
+                    role=str(label).encode("utf-8") if is_native and label else None,
+                    kind=kind,
+                    flags=flags,
+                )
+            )
+            if children:
+                rows.extend(cls._build_v3_items(children, item_key, depth + 1))
+        return rows
 
     @classmethod
     def attach_context_menu(
@@ -193,57 +196,103 @@ class Menu:
         window: Union[int, Any],
         items: MenuItems,
     ) -> None:
-        """为窗口绑定右键菜单（延迟到 context-menu 事件中创建）
+        """为窗口绑定网页右键菜单（JadeView 3.x 声明式模板）
 
         Args:
             window: Window 实例或 window_id
             items: 菜单项列表，或 ``(context_dict) -> list`` 动态构建函数。
                    字段：``label`` / ``on_click`` / ``type`` / ``children`` /
-                   ``disabled`` / ``checked`` / ``item_id``。
-                   ``type="native"`` 时 ``label`` 为 WebView2 原生 Name。
+                   ``disabled`` / ``checked`` / ``item_id`` / ``accelerator``。
+                   ``type="native"`` 时 ``label`` 为原生动作名（如 copy / reload）。
         """
         cls._ensure_event_handler()
+        if callable(items):
+            # 3.x 的菜单是静态模板：动态函数只在附加时求值一次
+            logger.debug("3.x 右键菜单为静态模板，动态构建函数仅在附加时求值一次")
+            items = items({})
+
+        specs = list(items or [])
         if isinstance(window, int):
-            cls._window_specs[window] = items
+            cls._window_specs[int(window)] = specs
+            cls._schedule_apply(int(window))
             return
 
         wid = getattr(window, "id", None)
         if wid:
-            cls._window_specs[int(wid)] = items
-        # 窗口可能尚未 create：同时记 pending，待右键时按对象 id 解析
-        cls._pending[id(window)] = (window, items)
+            cls._window_specs[int(wid)] = specs
+            cls._schedule_apply(int(wid))
+            return
+
+        cls._pending[id(window)] = (window, specs)
+
+        def _on_created(win: Any, _specs: List[MenuItemSpec] = specs) -> None:
+            if getattr(win, "id", None):
+                cls._window_specs[int(win.id)] = _specs
+                cls._schedule_apply(int(win.id))
+
+        try:
+            window.on("created", _on_created)
+        except Exception as e:
+            logger.warning(f"无法监听窗口创建事件: {e}")
+
+    @classmethod
+    def _schedule_apply(cls, window_id: int, attempts: int = 50) -> None:
+        """WebView 创建是异步的，轮询等待其就绪后再挂模板"""
+        import threading
+        import time
+
+        if cls._applied.get(int(window_id)):
+            return
+
+        def worker() -> None:
+            for _ in range(attempts):
+                if cls._apply_context_menu(int(window_id)):
+                    return
+                time.sleep(0.1)
+            logger.warning(f"右键菜单模板挂载超时 (window_id={window_id})")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @classmethod
+    def _apply_context_menu(cls, window_id: int) -> bool:
+        """把已登记的声明挂到窗口默认 WebView 上"""
+        dll = cls._dll()
+        if not dll.has_function("jade_webview_set_context_menu"):
+            logger.warning("jade_webview_set_context_menu 不可用，右键菜单需要 JadeView 3.x")
+            return False
+        specs = cls._window_specs.get(int(window_id))
+        if not specs:
+            return False
+
+        view_id = 0
+        if dll.has_function("get_default_webview"):
+            view_id = int(dll.get_default_webview(int(window_id)) or 0)
+        if not view_id:
+            return False
+
+        rows = cls._build_v3_items(list(specs))
+        if not rows:
+            return False
+        array = (JadeContextMenuItemDesc * len(rows))(*rows)
+        if dll.jade_webview_set_context_menu(view_id, array, len(rows)) != 1:
+            logger.debug(
+                "jade_webview_set_context_menu 失败 (window_id=%s, webview_id=%s, count=%s)",
+                window_id,
+                view_id,
+                len(rows),
+            )
+            return False
+        cls._applied[int(window_id)] = True
+        logger.info(f"右键菜单已挂载 (window_id={window_id}, webview_id={view_id})")
+        return True
 
     @classmethod
     def show_context_menu(cls, window: Union[int, Any], menu_ids: List[int]) -> bool:
-        """立即为窗口设置要显示的右键菜单项（在 context-menu 回调中调用）"""
-        dll = cls._dll()
-        if not dll.has_function("jade_set_context_menu_items"):
-            return False
+        """兼容旧接口：3.x 模板挂载后由运行库自动在右键时弹出"""
         window_id = int(getattr(window, "id", window) or 0)
-        if not menu_ids:
+        if not window_id:
             return False
-        arr = (ctypes.c_uint32 * len(menu_ids))(*menu_ids)
-        return dll.jade_set_context_menu_items(window_id, arr, len(menu_ids)) == 1
-
-    @classmethod
-    def _resolve_specs(cls, window_id: int) -> Optional[MenuItems]:
-        specs = cls._window_specs.get(int(window_id))
-        if specs is not None:
-            return specs
-        for _oid, (win, items) in list(cls._pending.items()):
-            wid = getattr(win, "id", None)
-            if wid is not None and int(wid) == int(window_id):
-                cls._window_specs[int(window_id)] = items
-                return items
-        return None
-
-    @classmethod
-    def _destroy_window_menus(cls, window_id: int) -> None:
-        for mid in cls._window_menus.pop(int(window_id), []):
-            try:
-                cls.destroy(mid)
-            except Exception:
-                pass
+        return cls._apply_context_menu(window_id)
 
     # ---------- 事件 ----------
 
@@ -258,14 +307,8 @@ class Menu:
             cls._dispatch_click(data)
             return None
 
-        @GenericWindowEventCallback
-        def _on_context(window_id: int, data: bytes):
-            cls._on_context_menu(window_id, data)
-            return None
-
-        cls._cb_refs.extend([_on_clicked, _on_context])
-        dll.jade_on(b"menu-item-clicked", ctypes.cast(_on_clicked, ctypes.c_void_p))
-        dll.jade_on(b"context-menu", ctypes.cast(_on_context, ctypes.c_void_p))
+        cls._cb_refs.append(_on_clicked)
+        dll.jade_on(b"context-menu-click", ctypes.cast(_on_clicked, ctypes.c_void_p))
         cls._event_registered = True
 
     @staticmethod
@@ -278,61 +321,17 @@ class Menu:
 
     @classmethod
     def _dispatch_click(cls, data: bytes) -> None:
-        # 官方：event_data 为创建时传入的 item_id 字符串；兼容 JSON 形态
-        text = data.decode("utf-8") if data else ""
-        item_id: Optional[int] = None
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                raw = parsed.get("item_id", parsed.get("itemId", parsed.get("id")))
-                if raw is not None:
-                    item_id = int(raw)
-            elif isinstance(parsed, (int, float)):
-                item_id = int(parsed)
-            elif isinstance(parsed, str) and parsed.strip().lstrip("-").isdigit():
-                item_id = int(parsed.strip())
-        except (ValueError, TypeError):
-            pass
-        if item_id is None:
-            try:
-                item_id = int(text.strip())
-            except (ValueError, TypeError):
-                logger.debug("无法解析 menu-item-clicked: %r", text)
-                return
+        # 3.x: context-menu-click 的 payload 形如
+        # {"window_id":1,"webview_id":2,"item_id":"jadeui-1001"}
+        payload = cls._parse_context(data)
+        raw = payload.get("item_id")
+        if raw is None:
+            logger.debug("context-menu-click 缺少 item_id: %r", data)
+            return
 
-        cb = cls._callbacks.get(item_id)
+        cb = cls._callbacks.get(str(raw))
         if cb:
             try:
                 cb()
             except Exception as e:
                 logger.error(f"菜单回调异常: {e}")
-
-    @classmethod
-    def _on_context_menu(cls, window_id: int, data: bytes) -> None:
-        """在右键回调内创建菜单并交给原生弹出。"""
-        specs = cls._resolve_specs(int(window_id))
-        if specs is None:
-            return
-
-        ctx = cls._parse_context(data)
-        try:
-            items = specs(ctx) if callable(specs) else specs
-        except Exception as e:
-            logger.error(f"动态构建右键菜单失败: {e}")
-            return
-
-        if not items:
-            return
-
-        # 销毁上一次为该窗口创建的项，避免泄漏
-        cls._destroy_window_menus(int(window_id))
-        top_ids = cls._build_items(list(items), 0)
-        cls._window_menus[int(window_id)] = top_ids
-        if top_ids:
-            ok = cls.show_context_menu(window_id, top_ids)
-            if not ok:
-                logger.warning(
-                    "jade_set_context_menu_items 失败 (window_id=%s, count=%s)",
-                    window_id,
-                    len(top_ids),
-                )
