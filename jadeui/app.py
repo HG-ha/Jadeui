@@ -75,6 +75,7 @@ class JadeUIApp(EventEmitter):
         self._data_directory: Optional[str] = None
         self._shutting_down = False
         self._app_ready = False
+        self._ready_lock = threading.Lock()
         self._run_stop_event = threading.Event()
 
         # Callback references to prevent garbage collection
@@ -274,22 +275,18 @@ class JadeUIApp(EventEmitter):
         """
 
         # Create app-ready callback
-        # 官方：成功优先看 window_id == 1；同时兼容 JSON {"ok":true} / 旧纯文本
+        # 3.x 的应用事件来源 ID 为 0，以 JSON 中的 ok 为准。
         @AppReadyCallback
         def app_ready_callback(window_id: int, event_data: ctypes.c_char_p):
             data_str = event_data.decode("utf-8") if event_data else ""
             logger.info(f"app-ready: window_id={window_id}, data={data_str!r}")
-
-            if window_id == 1:
-                self._on_app_ready(1, "success")
-                return None
 
             try:
                 import json as _json
 
                 d = _json.loads(data_str)
                 if isinstance(d, dict):
-                    if d.get("ok"):
+                    if d.get("ok") is True:
                         self._on_app_ready(1, d.get("message", "success"))
                         return None
                     self._on_app_ready(0, d.get("message", data_str or "unknown"))
@@ -297,17 +294,11 @@ class JadeUIApp(EventEmitter):
             except (ValueError, TypeError):
                 pass
 
-            if data_str.startswith("success") or "app-ready" in data_str:
+            if data_str.startswith("success") or window_id == 1:
                 self._on_app_ready(1, "success")
                 return None
 
-            # window_id==0 且非成功形态：视为失败
-            if window_id == 0:
-                self._on_app_ready(0, data_str or "unknown")
-                return None
-
-            # 其它非 0 window_id：保守按成功处理（兼容异常实现）
-            self._on_app_ready(1, data_str or "success")
+            self._on_app_ready(0, data_str or "unknown")
             return None
 
         @WindowAllClosedCallback
@@ -377,8 +368,11 @@ class JadeUIApp(EventEmitter):
     def _on_app_ready(self, success: int, reason: str) -> None:
         """Handle app-ready event"""
         try:
-            if success == 1 and reason == "success":
-                self._app_ready = True
+            if success == 1:
+                with self._ready_lock:
+                    if self._app_ready:
+                        return
+                    self._app_ready = True
                 logger.info("JadeUI app ready")
                 self.emit("ready")
             else:
@@ -648,7 +642,11 @@ class JadeUIApp(EventEmitter):
                 window = Window("My App")
                 window.show()
         """
-        self.on("ready", callback)
+        # 初始化在另一线程完成。注册和就绪状态切换必须互斥，且不能持锁调用用户代码。
+        with self._ready_lock:
+            if not self._app_ready:
+                return self.on("ready", callback)
+        callback()
         return callback
 
     def on_window_all_closed(self, callback: Callable[[], Any]) -> Callable[[], Any]:

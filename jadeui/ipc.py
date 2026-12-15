@@ -86,7 +86,9 @@ class IPCManager:
 
         # Create ctypes callback (返回 void* - jade_text_create 指针)
         @IpcCallback
-        def ipc_callback(window_id, message):
+        def ipc_callback(webview_id, message):
+            # JadeView 3.x 的 invoke 来源是 WebView，Python 处理器仍接收父窗口 ID。
+            window_id = self.dll_manager.window_id_for_view(webview_id)
             return self._handle_message(window_id, channel, message)
 
         old_callback = self._ipc_callbacks.get(channel)

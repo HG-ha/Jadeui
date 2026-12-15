@@ -12,6 +12,7 @@ import ctypes
 import json
 import logging
 import re
+import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -140,22 +141,23 @@ class Request:
         code = self._dll.get_request_result(self.id, ctypes.byref(result))
         if code != 0:
             self._finished = True
-            raise RuntimeError(f"请求 {self.id} 不可用（可能已过期）")
+            self._error = f"请求 {self.id} 不可用（可能已过期）"
+            raise RuntimeError(self._error)
         try:
-            if result.state < REQUEST_SUCCEEDED:
+            if result.state not in _TERMINAL_REQUEST_STATES:
                 return False, None
             message = (
                 ctypes.string_at(result.message).decode("utf-8", "replace")
                 if result.message
                 else ""
             )
-            if result.error_code:
+            if result.state != REQUEST_SUCCEEDED or result.error_code:
                 self._error = message or f"request failed ({result.error_code})"
                 raise RuntimeError(self._error)
             self._value = message
             return True, message
         finally:
-            terminal = result.state >= REQUEST_SUCCEEDED
+            terminal = result.state in _TERMINAL_REQUEST_STATES
             self._dll.free_request_result(ctypes.byref(result))
             if terminal:
                 try:
@@ -209,15 +211,41 @@ class EventSubscription:
         self._active = bool(self.id)
 
     def unsubscribe(self) -> bool:
+        """提交注销请求。成功受理后，保留回调直至运行库确认没有在途调用。"""
         if not self._active:
             return False
         self._active = False
-        _ACTIVE_HANDLERS.pop(self.id, None)
         try:
-            return self._dll.unsubscribe_event(self.id) == 0
-        except Exception as e:  # pragma: no cover - 运行库已退出
-            logger.debug(f"unsubscribe_event failed: {e}")
+            request = Request(self._dll.unsubscribe_event(self.id), self._dll)
+            if not request:
+                self._active = True
+                return False
+            if request.poll()[0]:
+                self._release_callback()
+            else:
+                # 回调可注销自身，不能在回调线程上等待它自己返回。
+                threading.Thread(
+                    target=self._finish_unsubscribe, args=(request,), daemon=True
+                ).start()
+            return True
+        except Exception as e:
+            self._active = True
+            logger.warning(f"unsubscribe_event failed: {e}")
             return False
+
+    def _finish_unsubscribe(self, request: Request) -> None:
+        try:
+            request.wait()
+        except Exception as e:
+            # 超时或失败时不能断定原生回调已经结束。
+            self._active = True
+            logger.warning(f"unsubscribe_event failed: {e}")
+            return
+        self._release_callback()
+
+    def _release_callback(self) -> None:
+        _ACTIVE_SUBSCRIPTIONS.pop(self.id, None)
+        self._keepalive = None
 
     def __enter__(self) -> "EventSubscription":
         return self
@@ -231,7 +259,6 @@ class EventSubscription:
 
 # 运行库保留回调指针，必须由 Python 侧持有引用直到取消订阅，
 # 否则 ctypes 回调被回收后运行库再触发就会崩溃。
-_ACTIVE_HANDLERS: Dict[int, Any] = {}
 _ACTIVE_SUBSCRIPTIONS: Dict[int, "EventSubscription"] = {}
 
 
@@ -279,11 +306,17 @@ def _subscribe(subscription_id: int, handler: Any, manager: DLLManager) -> Event
     """登记订阅句柄，并持有 ctypes 回调引用直到取消"""
     subscription = EventSubscription(subscription_id, manager, keepalive=handler)
     if subscription_id:
-        _ACTIVE_HANDLERS[subscription_id] = handler
         _ACTIVE_SUBSCRIPTIONS[subscription_id] = subscription
     else:
         logger.warning("运行库未接受事件订阅")
     return subscription
+
+
+def _event_manager(dll: Optional[DLLManager]) -> DLLManager:
+    manager = dll or DLLManager()
+    if not manager.is_loaded():
+        manager.load()
+    return manager
 
 
 def on_app_event(
@@ -292,7 +325,7 @@ def on_app_event(
     dll: Optional[DLLManager] = None,
 ) -> EventSubscription:
     """订阅应用级事件（``event_type=0`` 表示全部）"""
-    manager = dll or DLLManager()
+    manager = _event_manager(dll)
     handler = _make_event_handler(callback)
     subscription_id = manager.on_app_event(event_type, handler, None)
     return _subscribe(subscription_id, handler, manager)
@@ -305,7 +338,7 @@ def on_window_event(
     dll: Optional[DLLManager] = None,
 ) -> EventSubscription:
     """订阅指定窗口的事件"""
-    manager = dll or DLLManager()
+    manager = _event_manager(dll)
     handler = _make_event_handler(callback)
     subscription_id = manager.on_window_event(window_id, event_type, handler, None)
     return _subscribe(subscription_id, handler, manager)
@@ -318,7 +351,7 @@ def on_webview_event(
     dll: Optional[DLLManager] = None,
 ) -> EventSubscription:
     """订阅指定 WebView 的事件"""
-    manager = dll or DLLManager()
+    manager = _event_manager(dll)
     handler = _make_event_handler(callback)
     subscription_id = manager.on_webview_event(webview_id, event_type, handler, None)
     return _subscribe(subscription_id, handler, manager)

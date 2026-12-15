@@ -15,7 +15,7 @@ Build process:
 Output:
     dist/
     ├── jadeui-x.x.x-py3-none-win_amd64.whl  (64-bit Windows)
-    ├── jadeui-x.x.x-py3-none-win32.whl      (32-bit Windows)
+    ├── jadeui-x.x.x-py3-none-win_arm64.whl (ARM64 Windows)
     └── jadeui-x.x.x.tar.gz                   (source)
 """
 
@@ -248,22 +248,26 @@ def build_wheel(arch: str, version: str, build: str) -> bool:
         print("[ERROR] Please install build first: pip install build")
         return False
 
-    for whl in DIST_DIR.glob("jadeui-*-any.whl"):
-        name = whl.stem
-        parts = name.split("-")
+    wheels = list(DIST_DIR.glob("jadeui-*-any.whl"))
+    if len(wheels) != 1:
+        print(f"[ERROR] Expected one untagged wheel, found {len(wheels)}")
+        return False
 
-        if len(parts) >= 5:
-            parts[-1] = config["wheel_tag"]
-            new_name = "-".join(parts) + ".whl"
-            new_path = whl.parent / new_name
-
-            if new_path.exists() and new_path != whl:
-                new_path.unlink()
-
-            whl.rename(new_path)
-            print(f"[OK] Built: {new_name}")
-
-    return True
+    # Update the filename, WHEEL metadata and RECORD together.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wheel",
+            "tags",
+            "--remove",
+            "--platform-tag",
+            config["wheel_tag"],
+            str(wheels[0]),
+        ],
+        cwd=ROOT_DIR,
+    )
+    return result.returncode == 0
 
 
 def build_sdist() -> bool:
@@ -321,8 +325,8 @@ def main():
             has_dll = download_dll(arch, dll_version, dll_build)
         arch_status[arch] = has_dll
 
-    if not any(arch_status.values()):
-        print("\n[ERROR] Cannot obtain DLL files!")
+    if not all(arch_status.values()):
+        print("\n[ERROR] Missing DLL for a required release architecture!")
         print(f"\nPlease download DLL manually (v{dll_version}.{dll_build}):")
         print(f"  1. Visit https://github.com/{GITHUB_REPO}/releases/tag/v{dll_version}")
         for arch in BUILD_ARCHS:

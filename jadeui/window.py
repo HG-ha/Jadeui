@@ -772,9 +772,16 @@ class Window(EventEmitter):
 
         # 创建 ctypes 回调 (返回 void*)
         @GenericWindowEventCallback
-        def event_callback(window_id: int, json_data: bytes):
+        def event_callback(source_id: int, json_data: bytes):
             response_ptr = None
             try:
+                window_id = (
+                    self.dll_manager.window_id_for_view(source_id)
+                    if event.startswith("webview-")
+                    else source_id
+                )
+                if window_id != self.id:
+                    return None
                 # 解析 JSON
                 data_str = json_data.decode("utf-8") if json_data else "{}"
                 data_dict = _json_object(data_str)
@@ -970,18 +977,16 @@ class Window(EventEmitter):
         caller_frame = inspect.stack()[1]
         caller_dir = os.path.dirname(os.path.abspath(caller_frame.filename))
 
+        # LocalServer 也会触发初始化，先应用 run() 指定的设置。
+        app = JadeUIApp.get_instance() or JadeUIApp()
+        if not app.is_ready():
+            app.initialize(enable_dev_tools=enable_dev_tools)
+
         # 处理 url / japk / web_dir
         if url:
             self._url = url
         elif japk is not None:
             japk_path = japk if os.path.isabs(japk) else os.path.join(caller_dir, japk)
-            # Memory load requires init first; initialize app early when needed.
-            app_early = JadeUIApp.get_instance()
-            if app_early is None:
-                app_early = JadeUIApp()
-            if not app_early._initialized:
-                app_early.initialize(enable_dev_tools=enable_dev_tools)
-
             use_memory = bool(japk_into_memory or japk_public_key)
             if use_memory:
                 Japk.load_file(japk_path, public_key=japk_public_key, into_memory=True)
@@ -1018,15 +1023,6 @@ class Window(EventEmitter):
                     f"未指定 url / japk / web_dir，且未在 {caller_dir} 下找到 web 或 dist/app.japk。\n"
                     "请指定 url、japk 或 web_dir，或创建 web 目录。"
                 )
-
-        # Get or create JadeUIApp instance
-        app = JadeUIApp.get_instance()
-        if app is None:
-            app = JadeUIApp()
-
-        # Initialize if not already initialized
-        if not app._initialized:
-            app.initialize(enable_dev_tools=enable_dev_tools)
 
         # 注册默认的窗口操作 IPC 处理器
         ipc = IPCManager()
@@ -1612,9 +1608,11 @@ class Window(EventEmitter):
         """
         from .system import System
 
+        if self.id is None:
+            return None
         return System.register_resource(
             path,
-            window_id=int(self.id or 0),
+            window_id=int(self.id),
             ttl_seconds=ttl_seconds,
             buffer_size=buffer_size,
         )
@@ -1647,7 +1645,7 @@ class Window(EventEmitter):
             button_hover_background_color: 按钮悬浮底色
             button_hover_foreground_color: 按钮悬浮字形颜色
 
-        颜色传 ``None`` 表示保持，传 ``""`` 表示复位。
+        每次调用更新全部颜色，传 ``None`` 或 ``""`` 恢复主题默认颜色。
         """
         if self.id is None or not self.dll_manager.has_function("set_titlebar_style"):
             return self
@@ -1677,7 +1675,7 @@ class Window(EventEmitter):
             hover_bg: 悬浮背景色十六进制
         """
         return self.set_titlebar_style(
-            height,
+            height if height > 0 else -1,
             foreground_color=icon_color or None,
             button_hover_background_color=hover_bg or None,
         )
@@ -1942,7 +1940,7 @@ class Window(EventEmitter):
         # 优先使用显式 frame_style；否则从旧选项推导。
         frame_style = self._options.get("frame_style")
         if frame_style is None:
-            if self._options.get("borderless"):
+            if self._options.get("borderless") or self._options.get("native_borderless"):
                 frame_style = "borderless"
             elif self._options.get("remove_titlebar"):
                 frame_style = "no-titlebar"
@@ -2140,9 +2138,10 @@ class Window(EventEmitter):
         # Register page load events via jade_on
         # webview-did-finish-load: {"url": "...", "window_id": ...}
         @GenericWindowEventCallback
-        def page_load_callback(window_id: int, json_data: bytes) -> int:
+        def page_load_callback(webview_id: int, json_data: bytes) -> int:
             try:
                 data_str = json_data.decode("utf-8") if json_data else "{}"
+                window_id = dll.window_id_for_view(webview_id)
                 window = cls._windows.get(window_id)
                 if window:
                     data = _json_object(data_str)

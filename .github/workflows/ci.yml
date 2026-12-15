@@ -67,6 +67,9 @@ jobs:
           python -c "from jadeui import JadeUIApp, Window, IPCManager, LocalServer"
           python -c "from jadeui import download_dll, find_dll, get_architecture; print(f'Architecture: {get_architecture()}')"
 
+      - name: Test JadeView compatibility
+        run: python -m unittest discover -s tests -v
+
   build-test:
     name: Build Test
     runs-on: windows-latest

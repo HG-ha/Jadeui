@@ -412,7 +412,7 @@ class DLLManager:
         # jade_text_free: Free a text pointer created by jade_text_create
         self._try_bind(
             "jade_text_free",
-            [ctypes.c_char_p],
+            [ctypes.c_void_p],
             None,
         )
 
@@ -616,7 +616,7 @@ class DLLManager:
             [u32, u32, JadeEventCallback, ctypes.c_void_p],
             u64,
         )
-        self._try_bind("unsubscribe_event", [u64], i32)
+        self._try_bind("unsubscribe_event", [u64], u64)
 
         # ---- 异步请求 ----
         self._try_bind("get_request_result", [u64, ctypes.POINTER(JadeRequestResult)], i32)
@@ -821,6 +821,12 @@ class DLLManager:
     # 3.x 把部分接口从「窗口 ID」改为「WebView ID」，并移除了一些旧函数。
     # jadeui 上层始终传窗口 ID，这里统一解析到窗口的默认 WebView，保持旧签名。
 
+    def window_id_for_view(self, webview_id: int) -> int:
+        """将 3.x 页面事件的来源转换为 Python 窗口回调使用的窗口 ID。"""
+        if self.has_function("get_webview_parent_window_id"):
+            return int(self.dll.get_webview_parent_window_id(webview_id))
+        return webview_id
+
     def _default_webview_id(self, window_id: int) -> int:
         """把窗口 ID 解析为该窗口的默认 WebView ID
 
@@ -840,6 +846,26 @@ class DLLManager:
         """发送 IPC 消息（3.x 按 WebView ID 发送）"""
         webview_id = self._default_webview_id(window_id)
         return self.dll.send_ipc_message(webview_id, message_type, message_content)
+
+    def jade_print(self, window_id: int) -> int:
+        return self.dll.jade_print(self._default_webview_id(window_id))
+
+    def register_resource(
+        self, path: bytes, window_id: int, ttl: int, buffer: Any, size: int
+    ) -> int:
+        return self.dll.register_resource(
+            path, self._default_webview_id(window_id), ttl, buffer, size
+        )
+
+    def get_file_icon(
+        self, path: bytes, icon_size: int, window_id: int, ttl: int, buffer: Any, size: int
+    ) -> int:
+        return self.dll.get_file_icon(
+            path, icon_size, self._default_webview_id(window_id), ttl, buffer, size
+        )
+
+    def clear_window_resources(self, window_id: int) -> int:
+        return self.dll.clear_window_resources(self._default_webview_id(window_id))
 
     def navigate_to_url(
         self,

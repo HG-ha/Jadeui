@@ -149,9 +149,11 @@ class LocalServer:
         expected = _expected_protocol_url(getattr(app, "_app_signature", None))
         if expected and not app.is_app_ready():
             self._pending_protocol = (path_bytes, bool(hot_reload), allow_file_fallback)
-            app.on("ready", self._register_pending_protocol)
             self._url = expected
             self._running = True
+            app.on_ready(self._register_pending_protocol)
+            if not self._url:
+                raise ServerError("set_protocol_service_path failed")
             logger.info(f"Local server queued until app-ready: {self._url}")
             return self._url
 
@@ -191,18 +193,22 @@ class LocalServer:
             return
         self._pending_protocol = None
         path_bytes, hot_reload, allow_file_fallback = pending
+        expected = self._url
         try:
             url = self._register_protocol(path_bytes, hot_reload, allow_file_fallback)
         except ServerError as e:
+            self._running = False
+            self._url = None
             logger.error(f"app-ready 后注册协议服务失败: {e}")
             return
-        if url != self._url:
-            logger.warning(f"协议服务域名与预期不一致: 预期 {self._url}, 实际 {url}")
+        if url != expected:
+            logger.warning(f"协议服务域名与预期不一致: 预期 {expected}, 实际 {url}")
         self._url = url
 
     def stop(self) -> None:
         """Stop the local server"""
         # Note: DLL doesn't provide a stop function, server stops with app cleanup
+        self._pending_protocol = None
         self._running = False
         self._url = None
         logger.info("Local server stopped")

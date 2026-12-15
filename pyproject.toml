@@ -34,11 +34,12 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0",
     "build>=1.0",
+    "wheel>=0.40",
     "imageio",
     # Nuitka：jadeui build 默认会自动安装 nuitka>=4.0（正式版已修复 onefile VC++ 问题）
 ]
 pyinstaller = [
-    "pyinstaller>=6.0",
+    "pyinstaller>=6.0; python_version >= '3.8'",
 ]
 
 [project.scripts]
@@ -49,8 +50,8 @@ jadeui-clean = "jadeui.cli.main:clean_entry"
 [project.urls]
 Homepage = "https://jade.run"
 Documentation = "https://jade.run/python-sdk"
-Repository = "https://github.com/ArcletProject/jadeui"
-Issues = "https://github.com/ArcletProject/jadeui/issues"
+Repository = "https://github.com/HG-ha/Jadeui"
+Issues = "https://github.com/HG-ha/Jadeui/issues"
 
 [build-system]
 requires = ["hatchling"]

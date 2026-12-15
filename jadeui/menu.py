@@ -163,6 +163,7 @@ class Menu:
             item_key = str(it.get("item_id") or f"jadeui-{cls._next_item_id}")
             callback = it.get("on_click")
             if callback is not None and not is_native:
+                cls._ensure_event_handler()
                 cls._callbacks[item_key] = callback
 
             disabled = bool(it.get("disabled", False)) or it.get("enabled", True) is False

@@ -31,7 +31,7 @@ GenericWindowEventCallback = _FUNCTYPE(
     ctypes.c_char_p,
 )
 
-# IPC 回调 (jade.invoke): window_id, message -> void*
+# IPC 回调 (jade.invoke): webview_id, message -> void*
 # 返回 jade_text_create 创建的指针，或 0/NULL 表示无返回
 IpcCallback = _FUNCTYPE(
     ctypes.c_void_p,  # 返回 void*
