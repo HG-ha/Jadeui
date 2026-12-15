@@ -86,7 +86,8 @@
       padding: 0 12px;
       border-bottom: 1px solid var(--line);
       background: var(--panel);
-      -webkit-app-region: drag;
+      cursor: grab;
+      touch-action: none;
       user-select: none;
     }
     .titlebar-mark {
@@ -109,7 +110,7 @@
       display: flex;
       height: 100%;
       margin-right: -12px;
-      -webkit-app-region: no-drag;
+      cursor: default;
     }
     .titlebar-btn {
       width: 46px;
@@ -263,10 +264,10 @@
   </style>
 </head>
 <body>
-  <header class="titlebar" jade-region-drag>
+  <header class="titlebar" data-drag-handle>
     <span class="titlebar-mark"></span>
     <span class="titlebar-title">JadeUI v2.3 Demo</span>
-    <div class="titlebar-controls" jade-region-no-drag>
+    <div class="titlebar-controls" data-no-drag>
       <button type="button" class="titlebar-btn" onclick="windowAction('minimize')" aria-label="最小化">─</button>
       <button type="button" class="titlebar-btn" onclick="windowAction('maximize')" aria-label="最大化">□</button>
       <button type="button" class="titlebar-btn close" onclick="windowAction('close')" aria-label="关闭">✕</button>

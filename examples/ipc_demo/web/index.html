@@ -52,7 +52,8 @@
             align-items: center;
             justify-content: space-between;
             padding: 0 12px;
-            -webkit-app-region: drag;
+            cursor: grab;
+            touch-action: none;
             border-bottom: 1px solid var(--border);
             z-index: 1000;
         }
@@ -65,7 +66,7 @@
         .titlebar-controls {
             display: flex;
             gap: 8px;
-            -webkit-app-region: no-drag;
+            cursor: default;
         }
 
         .titlebar-btn {
@@ -231,9 +232,9 @@
     </style>
 </head>
 <body>
-    <div class="titlebar">
+    <div class="titlebar" data-drag-handle>
         <span class="titlebar-title">🚀 JadeUI IPC Demo</span>
-        <div class="titlebar-controls">
+        <div class="titlebar-controls" data-no-drag>
             <button class="titlebar-btn minimize" onclick="jade.invoke('windowAction', 'minimize')"></button>
             <button class="titlebar-btn maximize" onclick="jade.invoke('windowAction', 'maximize')"></button>
             <button class="titlebar-btn close" onclick="jade.invoke('windowAction', 'close')"></button>

@@ -43,6 +43,7 @@ def on_ready():
 
     # 使用自定义模板！（web_dir 自动解析相对路径）
     router.mount(
+        drag_regions=True,
         title="Custom Template Demo",
         web_dir="web",
         template="index.html",  # ← 使用自定义模板

@@ -47,14 +47,14 @@
 </head>
 <body>
     <!-- 完全自定义的布局：顶部导航栏 -->
-    <header class="header">
+    <header class="header" data-drag-handle>
         <div class="logo">🌿 My App</div>
-        <nav class="nav">
+        <nav class="nav" data-no-drag>
             <a href="#" onclick="router.go('/'); return false;">首页</a>
             <a href="#" onclick="router.go('/products'); return false;">产品</a>
             <a href="#" onclick="router.go('/contact'); return false;">联系我们</a>
         </nav>
-        <div class="header-controls">
+        <div class="header-controls" data-no-drag>
             <button id="theme-btn" onclick="toggleTheme()">🌙</button>
             <button onclick="windowAction('minimize')">─</button>
             <button onclick="windowAction('maximize')">□</button>

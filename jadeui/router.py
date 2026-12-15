@@ -236,7 +236,7 @@ class Router:
                 title, sidebar_width, self._head_links, self._scripts
             )
             entry_path = os.path.join(self._web_dir, "_app.html")
-            with open(entry_path, "w", encoding="utf-8") as f:
+            with open(entry_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(framework_html)
             entry_file = "_app.html"
 
@@ -247,6 +247,9 @@ class Router:
         # 设置窗口选项
         window_options.setdefault("remove_titlebar", True)
         window_options.setdefault("transparent", True)
+        window_options.setdefault(
+            "drag_regions", not template and window_options["remove_titlebar"]
+        )
 
         if theme.lower() == "light":
             window_options.setdefault("theme", Theme.LIGHT)
@@ -408,9 +411,9 @@ class Router:
     <style>:root {{ --sidebar-width: {sidebar_width}px; }}</style>
 </head>
 <body>
-    <div class="titlebar">
+    <div class="titlebar" data-drag-handle>
         {favicon_icon}<span class="titlebar-title">{title}</span>
-        <div class="titlebar-controls">
+        <div class="titlebar-controls" data-no-drag>
             <button class="titlebar-btn" onclick="windowAction('minimize')">─</button>
             <button class="titlebar-btn" onclick="windowAction('maximize')">□</button>
             <button class="titlebar-btn close" onclick="windowAction('close')">✕</button>
@@ -446,7 +449,10 @@ class Router:
         </div>
     </div>
 
-    <script>
+    <script type="module">
+        import {{ jade, JadeWindow, WebContentsView, dialog, Menu }}
+            from "https://cdn.jsdelivr.net/npm/jadeview@1.1.0/index.js";
+
         const routes = {routes_json};
         let currentPath = '';
 
@@ -469,6 +475,11 @@ class Router:
         function setBackdrop(backdrop) {{
             jade.invoke('router:setBackdrop', backdrop);
         }}
+
+        // 页面片段与标题栏的内联事件也需要这些入口。
+        Object.assign(window, {{
+            jade, JadeWindow, WebContentsView, dialog, Menu, router, windowAction, setTheme, setBackdrop
+        }});
 
         function updateNavHighlight(path) {{
             document.querySelectorAll('.nav-item').forEach(item => {{

@@ -27,6 +27,7 @@ from .events import EventEmitter
 from .exceptions import WindowCreationError
 
 if TYPE_CHECKING:
+    from .ipc import IPCManager
     from .webview import WebView
 
 # Type variables for callback decorators
@@ -199,6 +200,7 @@ class Window(EventEmitter):
 
     # Class-level window registry
     _windows: dict[int, "Window"] = {}
+    _drag_ipc: Optional["IPCManager"] = None
 
     # Class-level flag to track if global event handlers are registered
     _global_handlers_registered: bool = False
@@ -225,6 +227,8 @@ class Window(EventEmitter):
             **options: Additional window options:
                 - resizable (bool): Allow window resizing (default: True)
                 - remove_titlebar (bool): Remove native title bar (default: False)
+                - drag_regions (bool): Enable HTML data-drag-handle areas, excluding
+                  controls and data-no-drag elements (default: False)
                 - transparent (bool): Enable window transparency (default: False)
                 - background_color (RGBA): Window background color
                 - always_on_top (bool): Keep window always on top (default: False)
@@ -271,6 +275,7 @@ class Window(EventEmitter):
 
         # Store options for later use
         self._options = options.copy()
+        self._drag_origin: Optional[dict] = None
         self._options.setdefault("resizable", True)
         self._options.setdefault("remove_titlebar", False)
         self._options.setdefault("transparent", False)
@@ -1996,6 +2001,16 @@ class Window(EventEmitter):
         # Prepare WebView settings
         user_agent = self._options.get("user_agent")
         preload_js = self._options.get("preload_js")
+        if self._options.get("drag_regions"):
+            from ._window_drag import DRAG_PRELOAD, handle_drag
+            from .ipc import IPCManager
+
+            # IPC channels are shared by the runtime. Keep the callback alive across windows.
+            if Window._drag_ipc is None:
+                drag_ipc = IPCManager(self.dll_manager)
+                drag_ipc.register_handler("__jadeui_drag_window__", handle_drag)
+                Window._drag_ipc = drag_ipc
+            preload_js = (preload_js or "") + "\n" + DRAG_PRELOAD
         postmessage_whitelist = self._options.get("postmessage_whitelist")
         cors_whitelist = self._options.get("cors_whitelist")
         proxy_url = self._options.get("proxy_url")
@@ -2163,6 +2178,7 @@ class Window(EventEmitter):
     def _on_closed(self) -> None:
         """Handle window closed"""
         if self.id is not None:
+            self._drag_origin = None
             if self.id in Window._windows:
                 del Window._windows[self.id]
             self.emit("closed")

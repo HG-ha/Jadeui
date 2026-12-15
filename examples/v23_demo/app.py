@@ -6,7 +6,7 @@ JadeUI v2.3 能力演示
 - 窗口：HWND、跳过任务栏、不抢焦点、窗口层级
 - 系统：文件图标、开机自启状态、NTP、打印机列表
 - 拖拽：drag-drop 阶段事件
-- 自定义标题栏：jade-region-drag / jade-region-no-drag
+- 自定义标题栏：data-drag-handle / data-no-drag
 
 运行方式:
     python examples/v23_demo/app.py
@@ -193,6 +193,7 @@ def on_ready() -> None:
         height=700,
         url=f"{url}/index.html",
         remove_titlebar=True,
+        drag_regions=True,
         min_width=760,
         min_height=560,
     )

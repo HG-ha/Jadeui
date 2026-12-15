@@ -11,8 +11,6 @@ JadeUI 计算器示例 - 最小化实现
     python examples/calculator/app.py
 """
 
-import json
-
 from jadeui import Backdrop, IPCManager, JadeUIApp, LocalServer, Theme, Window
 
 
@@ -29,23 +27,6 @@ def main():
 
     # IPC 管理器
     ipc = IPCManager()
-
-    # 从按下时的窗口位置计算绝对坐标，避免每次移动都累加位移。
-    drag_origin = None
-
-    @ipc.on("dragWindow")
-    def handle_drag(window_id: int, message: str) -> str:
-        nonlocal drag_origin
-        window = Window.get_window_by_id(window_id)
-        if window is None:
-            return "false"
-        move = json.loads(message)
-        if move["start"]:
-            drag_origin = window.get_bounds()
-        if not drag_origin:
-            return "false"
-        window.set_position(drag_origin["x"] + move["dx"], drag_origin["y"] + move["dy"])
-        return "true"
 
     # 计算器逻辑 - 前端已经在本地计算，这里只做日志记录
     @ipc.on("calculate")
@@ -87,6 +68,7 @@ def main():
             height=480,
             url=f"{url}/index.html",
             remove_titlebar=True,
+            drag_regions=True,
             transparent=True,
             resizable=False,
             min_width=320,

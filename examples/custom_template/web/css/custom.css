@@ -16,7 +16,8 @@ body {
     padding: 0 16px;
     background: var(--bg-primary);
     border-bottom: 1px solid var(--border);
-    -webkit-app-region: drag;
+    cursor: grab;
+    touch-action: none;
 }
 
 .logo {
@@ -28,7 +29,7 @@ body {
 .nav {
     display: flex;
     gap: 8px;
-    -webkit-app-region: no-drag;
+    cursor: default;
 }
 
 .nav a {
@@ -53,7 +54,7 @@ body {
 .header-controls {
     display: flex;
     gap: 4px;
-    -webkit-app-region: no-drag;
+    cursor: default;
 }
 
 .header-controls button {

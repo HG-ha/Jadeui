@@ -60,6 +60,7 @@ def on_ready():
 
     # web_dir 自动解析相对路径
     router.mount(
+        drag_regions=True,
         title="JadeUI + Vue",
         web_dir="web",
         template="index.html",  # Vue 入口

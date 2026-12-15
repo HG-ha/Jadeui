@@ -95,6 +95,7 @@ window = Window(
     width=800,
     height=600,
     remove_titlebar=True,
+    drag_regions=True,
     transparent=True,
     theme=Theme.SYSTEM,
 )

@@ -12,9 +12,11 @@
 ```python
 from jadeui import Window
 
-window = Window(title="My App", remove_titlebar=True, transparent=True)
+window = Window(title="My App", remove_titlebar=True, drag_regions=True, transparent=True)
 window.run()  # 自动加载 web/index.html
 ```
+
+`web/index.html` 用 `data-drag-handle` 标记可拖动的标题栏，用 `data-no-drag` 排除窗口按钮区。
 
 ## 指定 web 目录
 
@@ -37,10 +39,8 @@ window.run(url="https://example.com")
 ## 运行示例
 
 ```bash
-# 最简模式（加载 web/index.html）
-python examples/simple/app_local.py
-
-# 远程 URL 模式
+# 在仓库根目录运行
+python -m pip install -e .
 python examples/simple/app.py
 ```
 
@@ -48,8 +48,7 @@ python examples/simple/app.py
 
 ```
 simple/
-├── app.py          # 远程 URL 示例
-├── app_local.py    # 本地服务器示例
+├── app.py          # 本地服务器示例
 └── web/
     └── index.html  # 前端页面
 ```

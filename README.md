@@ -115,6 +115,26 @@ from jadeui import Window
 Window(title="My App").run()  # 自动加载 web/index.html
 ```
 
+### 自定义标题栏拖动
+
+在本地页面上使用自定义标题栏时，开启 `drag_regions`，并用 `data-drag-handle` 标记可拖动区域。
+
+```python
+from jadeui import Window
+
+Window(title="My App", remove_titlebar=True, drag_regions=True).run()
+```
+
+```html
+<header data-drag-handle style="touch-action: none">
+    <span>My App</span>
+    <nav data-no-drag>菜单</nav>
+</header>
+```
+
+按钮、链接和输入框默认不触发拖动。其他交互区域可加上 `data-no-drag`。
+`Router` 内置模板默认支持拖动。自定义模板可在 `router.mount()` 中传入 `drag_regions=True`。
+
 ### 完整模式（多窗口、全局事件）
 
 ```python
@@ -132,7 +152,7 @@ app.run()
 
 ## 示例项目
 
-查看 [examples](./examples) 目录获取完整示例：
+运行 [examples](./examples) 下的示例前，请在仓库根目录执行 `python -m pip install -e .`，确保示例使用当前源码中的 SDK。
 
 | 示例 | 说明 |
 |------|------|

@@ -17,6 +17,8 @@ Window(title="My App", url="https://example.com").run()
 | [simple](./simple/) | **最简示例** - 几行代码创建应用 | ⭐ |
 | [calculator](./calculator/) | 简单计算器，演示基础窗口和 IPC | ⭐⭐ |
 | [backdrop_demo](./backdrop_demo/) | Windows 11 Mica/Acrylic 背景效果 | ⭐⭐ |
+| [fullscreen_demo](./fullscreen_demo/) | 全屏切换与自定义标题栏 | ⭐⭐ |
+| [ipc_demo](./ipc_demo/) | 前后端 IPC 通信 | ⭐⭐ |
 | [dialog_notification_demo](./dialog_notification_demo/) | **对话框和通知** (v1.3.0+) | ⭐⭐ |
 | [router_demo](./router_demo/) | 内置路由系统，多页面应用 | ⭐⭐⭐ |
 | [p3_demo](./p3_demo/) | 系统托盘、全局热键、剪贴板、系统信息、窗口增强 (v2.2.4+) | ⭐⭐⭐ |
@@ -27,6 +29,9 @@ Window(title="My App", url="https://example.com").run()
 ## 运行方式
 
 ```bash
+# 在仓库根目录安装与示例配套的 SDK
+python -m pip install -e .
+
 # 最简示例
 python examples/simple/app.py
 ```

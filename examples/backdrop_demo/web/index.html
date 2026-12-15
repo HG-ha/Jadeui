@@ -90,7 +90,8 @@
             align-items: center;
             justify-content: space-between;
             padding: 0 12px;
-            -webkit-app-region: drag;
+            cursor: grab;
+            touch-action: none;
             border-bottom: 1px solid var(--border);
         }
         
@@ -101,7 +102,7 @@
         
         .titlebar-controls {
             display: flex;
-            -webkit-app-region: no-drag;
+            cursor: default;
             margin-right: -12px;
         }
         
@@ -244,9 +245,9 @@
     </style>
 </head>
 <body>
-    <div class="titlebar">
+    <div class="titlebar" data-drag-handle>
         <span class="titlebar-title">背景材料演示</span>
-        <div class="titlebar-controls">
+        <div class="titlebar-controls" data-no-drag>
             <button class="titlebar-btn" onclick="windowAction('minimize')">─</button>
             <button class="titlebar-btn" onclick="windowAction('maximize')">□</button>
             <button class="titlebar-btn close" onclick="windowAction('close')">✕</button>

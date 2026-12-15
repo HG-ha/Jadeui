@@ -1,9 +1,9 @@
 <template>
   <div class="app" :class="theme">
     <!-- 标题栏 -->
-    <header class="titlebar">
+    <header class="titlebar" data-drag-handle>
       <span class="title">JadeUI + Vue</span>
-      <div class="controls">
+      <div class="controls" data-no-drag>
         <button @click="toggleTheme">{{ theme === 'dark' ? '🌙' : '☀️' }}</button>
         <button @click="windowAction('minimize')">─</button>
         <button @click="windowAction('maximize')">□</button>
@@ -74,7 +74,8 @@ function windowAction(action) {
   justify-content: space-between;
   align-items: center;
   padding: 0 12px;
-  -webkit-app-region: drag;
+  cursor: grab;
+  touch-action: none;
   background: rgba(0, 0, 0, 0.1);
 }
 
@@ -86,7 +87,7 @@ function windowAction(action) {
 .controls {
   display: flex;
   gap: 4px;
-  -webkit-app-region: no-drag;
+  cursor: default;
 }
 
 .controls button {

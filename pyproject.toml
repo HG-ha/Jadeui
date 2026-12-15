@@ -79,6 +79,7 @@ artifacts = [
 [tool.hatch.build.targets.sdist]
 include = [
     "jadeui/**/*.py",
+    "jadeui/templates/*.css",
     "jadeui/scaffolds/**",
     "README.md",
     "LICENSE",

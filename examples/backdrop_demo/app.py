@@ -73,6 +73,7 @@ def on_ready():
         height=680,
         url=f"{url}/index.html",
         remove_titlebar=True,
+        drag_regions=True,
         transparent=True,  # 必须启用透明才能看到材料效果
         theme=Theme.SYSTEM,
     )
