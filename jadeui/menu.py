@@ -80,6 +80,7 @@ class Menu:
     使用 :meth:`attach_context_menu` 声明菜单；本模块把声明转换成 3.x 的
     ``JadeContextMenuItemDesc`` 模板，挂到窗口默认 WebView 上。
     """
+
     KIND_NORMAL = KIND_NORMAL
     KIND_SEPARATOR = KIND_SEPARATOR
     KIND_CHECKBOX = KIND_CHECKBOX
@@ -118,9 +119,7 @@ class Menu:
         3.x 改为声明式模板（``jade_webview_set_context_menu`` 等），
         请改用 :meth:`attach_context_menu`。
         """
-        logger.warning(
-            "create_item 在 JadeView 3.x 已不可用，请改用 Menu.attach_context_menu"
-        )
+        logger.warning("create_item 在 JadeView 3.x 已不可用，请改用 Menu.attach_context_menu")
         return 0
 
     @classmethod
@@ -157,9 +156,7 @@ class Menu:
                 t = "submenu" if children else "normal"
             kind_name = str(t)
             is_native = kind_name in ("native", "default")
-            kind = 1 if children else _V3_KIND_BY_NAME.get(
-                "normal" if is_native else kind_name, 0
-            )
+            kind = 1 if children else _V3_KIND_BY_NAME.get("normal" if is_native else kind_name, 0)
             label = it.get("label", "") or it.get("name", "")
 
             cls._next_item_id += 1
@@ -175,9 +172,7 @@ class Menu:
                 parent_id=parent_id.encode("utf-8") if parent_id else None,
                 label=str(label).encode("utf-8") if label else None,
                 accelerator=(
-                    str(it["accelerator"]).encode("utf-8")
-                    if it.get("accelerator")
-                    else None
+                    str(it["accelerator"]).encode("utf-8") if it.get("accelerator") else None
                 ),
                 # 3.x 把 WebView2 原生项统一成 role（如 copy / paste / reload）
                 role=str(label).encode("utf-8") if is_native and label else None,
@@ -499,9 +494,7 @@ def build_menu_rows(
             parent_id=parent_id.encode("utf-8") if parent_id else None,
             label=str(label).encode("utf-8") if label else None,
             accelerator=(
-                str(item["accelerator"]).encode("utf-8")
-                if item.get("accelerator")
-                else None
+                str(item["accelerator"]).encode("utf-8") if item.get("accelerator") else None
             ),
             kind=kind,
             flags=flags,

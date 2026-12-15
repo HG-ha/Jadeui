@@ -406,7 +406,9 @@ class WebView:
             self.dll_manager.free_webview_bounds_result(ctypes.byref(result))
 
     def set_visible(self, visible: bool = True) -> Request:
-        return Request(self.dll_manager.set_webview_visible(self.id, 1 if visible else 0), self.dll_manager)
+        return Request(
+            self.dll_manager.set_webview_visible(self.id, 1 if visible else 0), self.dll_manager
+        )
 
     def focus(self) -> Request:
         return Request(self.dll_manager.focus_webview(self.id), self.dll_manager)
@@ -414,7 +416,9 @@ class WebView:
     def destroy(self) -> Request:
         return Request(self.dll_manager.destroy_webview(self.id), self.dll_manager)
 
-    def recreate(self, url: str = "about:blank", settings: Optional[WebViewSettings] = None) -> Request:
+    def recreate(
+        self, url: str = "about:blank", settings: Optional[WebViewSettings] = None
+    ) -> Request:
         return Request(
             self.dll_manager.recreate_webview(
                 self.id,

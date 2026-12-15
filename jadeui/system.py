@@ -316,9 +316,7 @@ class System:
             "native": bool(caps.supported_modes & 2),
             "native_requires_private_view": bool(caps.native_requires_private_view),
             "native_requires_permanent": bool(caps.native_requires_permanent),
-            "native_requires_dedicated_profile": bool(
-                caps.native_requires_dedicated_profile
-            ),
+            "native_requires_dedicated_profile": bool(caps.native_requires_dedicated_profile),
             "native_registered": caps.native_registered,
             "native_pending_cleanup": caps.native_pending_cleanup,
         }

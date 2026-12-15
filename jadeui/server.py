@@ -25,9 +25,7 @@ def _expected_protocol_url(app_signature: Optional[str]) -> Optional[str]:
     """
     if not app_signature or not app_signature.isascii():
         return None
-    raw = "".join(
-        ch if (ch.isalnum() or ch == "-") else "-" for ch in app_signature
-    )
+    raw = "".join(ch if (ch.isalnum() or ch == "-") else "-" for ch in app_signature)
     if not raw:
         return None
     return f"JADE://{raw.lower()}.v"

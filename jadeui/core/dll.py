@@ -592,9 +592,7 @@ class DLLManager:
         self._try_bind("get_webview_state", [u32, ctypes.POINTER(JadeObjectState)], i32)
         self._try_bind("get_window_state", [u32, ctypes.POINTER(JadeObjectState)], i32)
         self._try_bind("get_webview_bounds", [u32, ctypes.POINTER(WebViewBoundsResult)], i32)
-        self._try_bind(
-            "free_webview_bounds_result", [ctypes.POINTER(WebViewBoundsResult)], None
-        )
+        self._try_bind("free_webview_bounds_result", [ctypes.POINTER(WebViewBoundsResult)], None)
         self._try_bind("webview_go_back", [u32], i32)
         self._try_bind("webview_go_forward", [u32], i32)
         self._try_bind("webview_can_go_back", [u32], i32)
