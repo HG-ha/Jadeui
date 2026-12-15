@@ -87,9 +87,8 @@ class IPCManager:
         # Create ctypes callback (返回 void* - jade_text_create 指针)
         @IpcCallback
         def ipc_callback(webview_id, message):
-            # JadeView 3.x 的 invoke 来源是 WebView，Python 处理器仍接收父窗口 ID。
-            window_id = self.dll_manager.window_id_for_view(webview_id)
-            return self._handle_message(window_id, channel, message)
+            # 与 JadeView.h 一致：invoke 来源就是发起请求的 WebView ID。
+            return self._handle_message(webview_id, channel, message)
 
         old_callback = self._ipc_callbacks.get(channel)
         if old_callback is not None:
@@ -195,30 +194,31 @@ class IPCManager:
         if result != 1:
             raise IPCError(f"Failed to send IPC message to webview {webview_id} on '{channel}'")
 
-    def _handle_message(self, window_id: int, channel: str, message: bytes):
+    def _handle_message(self, source_id: int, channel: str, message: bytes):
         """Internal message handler dispatcher
 
+        ``source_id`` 是发起 ``jade.invoke`` 的 WebView ID（与 JadeView.h 一致）。
         IPC 回调返回 void* (jade_text_create 创建的指针，或 0 表示无返回)
         """
         try:
             message_str = message.decode("utf-8") if message else ""
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
-                    "IPC message received: channel=%s, window_id=%s, message=%s",
+                    "IPC message received: channel=%s, webview_id=%s, message=%s",
                     channel,
-                    window_id,
+                    source_id,
                     _ipc_message_preview(message_str),
                 )
             if _ipc_debug_enabled():
                 print(
-                    f"[ipc] <- channel={channel} window_id={window_id} "
+                    f"[ipc] <- channel={channel} webview_id={source_id} "
                     f"message={_ipc_message_preview(message_str)}",
                     flush=True,
                 )
 
             if channel in self._handlers:
                 handler = self._handlers[channel]
-                result = handler(window_id, message_str)
+                result = handler(source_id, message_str)
                 if logger.isEnabledFor(logging.DEBUG):
                     logger.debug(
                         "IPC handler for '%s' returned: %s",
