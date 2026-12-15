@@ -33,8 +33,14 @@
             justify-content: space-between;
             align-items: center;
             padding: 0 8px;
-            -webkit-app-region: drag;
         }
+
+        [data-drag-handle] {
+            cursor: grab;
+            touch-action: none;
+        }
+
+        [data-drag-handle]:active { cursor: grabbing; }
 
         .titlebar-title {
             font-size: 12px;
@@ -44,7 +50,7 @@
         .titlebar-btns {
             display: flex;
             gap: 4px;
-            -webkit-app-region: no-drag;
+            cursor: default;
         }
 
         .titlebar-btn {
@@ -174,7 +180,7 @@
 </head>
 <body>
     <!-- 标题栏 -->
-    <div class="titlebar">
+    <div class="titlebar" data-drag-handle>
         <span class="titlebar-title">计算器</span>
         <div class="titlebar-btns">
             <button class="titlebar-btn btn-minimize" onclick="windowAction('minimize')"></button>
@@ -184,7 +190,7 @@
 
     <!-- 计算器 -->
     <div class="calculator">
-        <div class="display">
+        <div class="display" data-drag-handle>
             <div class="history" id="history"></div>
             <div class="expression" id="expression"></div>
             <div class="result" id="result">0</div>
@@ -457,6 +463,47 @@
             }
 
             updateDisplay();
+        }
+
+        // 拖动过程中窗口本身也在移动，使用屏幕坐标和按下时的缩放比例。
+        let drag = null;
+        let lastMove = Promise.resolve();
+
+        // IPC 可能乱序完成。一次只发一个请求，等待时合并为最新坐标。
+        function queueMove(state, dx, dy) {
+            state.dx = dx;
+            state.dy = dy;
+            if (state.queued) return;
+            state.queued = true;
+            lastMove = lastMove.then(() => {
+                state.queued = false;
+                const payload = JSON.stringify({start: state.start, dx: state.dx, dy: state.dy});
+                state.start = false;
+                if (window.jade) return window.jade.invoke('dragWindow', payload);
+                // Web SDK 仍在加载时也允许移动本地窗口。
+                return window.__JADEVIEW_INTERNALS__.request('dragWindow', payload);
+            }).catch(error => console.error('移动窗口失败', error));
+        }
+
+        for (const handle of document.querySelectorAll('[data-drag-handle]')) {
+            handle.addEventListener('pointerdown', (event) => {
+                if (!event.isPrimary || event.button !== 0 || event.target.closest('.titlebar-btns')) return;
+                handle.setPointerCapture(event.pointerId);
+                drag = {
+                    id: event.pointerId, x: event.screenX, y: event.screenY,
+                    scale: window.devicePixelRatio, start: true,
+                };
+            });
+            handle.addEventListener('pointermove', (event) => {
+                if (!drag || event.pointerId !== drag.id || !(event.buttons & 1)) return;
+                const dx = Math.round((event.screenX - drag.x) * drag.scale);
+                const dy = Math.round((event.screenY - drag.y) * drag.scale);
+                if (drag.start && !dx && !dy) return;
+                queueMove(drag, dx, dy);
+            });
+            handle.addEventListener('lostpointercapture', (event) => {
+                if (drag && event.pointerId === drag.id) drag = null;
+            });
         }
 
         // 窗口操作
