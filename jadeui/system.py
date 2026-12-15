@@ -19,7 +19,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
-from typing import List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from .core import DLLManager
 
@@ -293,6 +293,78 @@ class System:
         if not dll.has_function("clear_window_resources"):
             return 0
         return int(dll.clear_window_resources(int(window_id)))
+
+    @staticmethod
+    def get_resource_capabilities(webview_id: int) -> Optional[Dict[str, Any]]:
+        """查询指定 WebView 的资源投递能力（JadeView 3.x）
+
+        Returns:
+            ``{"controlled": bool, "native": bool, "supported_modes": int, ...}``；
+            运行库不支持时返回 ``None``。
+        """
+        from .core.types import ResourceCapabilities
+
+        dll = _dll()
+        if not dll.has_function("get_resource_capabilities"):
+            return None
+        caps = ResourceCapabilities()
+        if dll.get_resource_capabilities(int(webview_id), ctypes.byref(caps)) != 0:
+            return None
+        return {
+            "supported_modes": caps.supported_modes,
+            "controlled": bool(caps.supported_modes & 1),
+            "native": bool(caps.supported_modes & 2),
+            "native_requires_private_view": bool(caps.native_requires_private_view),
+            "native_requires_permanent": bool(caps.native_requires_permanent),
+            "native_requires_dedicated_profile": bool(
+                caps.native_requires_dedicated_profile
+            ),
+            "native_registered": caps.native_registered,
+            "native_pending_cleanup": caps.native_pending_cleanup,
+        }
+
+    @staticmethod
+    def get_resource_delivery_info(
+        url: str,
+        webview_id: int = 0,
+    ) -> Optional[Dict[str, Any]]:
+        """查询资源实际投递方式与回退原因（JadeView 3.x）
+
+        Args:
+            url: 注册时返回的资源 URL（或 token）
+            webview_id: 归属 WebView；``0`` 表示全局查询
+
+        Returns:
+            ``{"mode": "native"|"controlled", "reason": int,
+            "native_error_code": int, "message": str}``；不可用时返回 ``None``。
+        """
+        from .core.types import ResourceDeliveryInfo
+
+        dll = _dll()
+        if not dll.has_function("get_resource_delivery_info"):
+            return None
+        info = ResourceDeliveryInfo()
+        code = dll.get_resource_delivery_info(
+            url.encode("utf-8"),
+            int(webview_id),
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if code != 0:
+            return None
+        try:
+            return {
+                "mode": "native" if info.mode == 1 else "controlled",
+                "reason": info.reason,
+                "native_error_code": info.native_error_code,
+                "message": (
+                    ctypes.string_at(info.message).decode("utf-8", "replace")
+                    if info.message
+                    else ""
+                ),
+            }
+        finally:
+            dll.free_resource_delivery_info(ctypes.byref(info))
 
     # ==================== 打印 ====================
 

@@ -150,6 +150,14 @@ body {
     color: white;
 }
 
+[jade-region-drag] {
+    -webkit-app-region: drag;
+}
+
+[jade-region-no-drag] {
+    -webkit-app-region: no-drag;
+}
+
 /* ===== 主体布局 ===== */
 .app-container {
     flex: 1;

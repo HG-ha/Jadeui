@@ -76,9 +76,18 @@ from .server import LocalServer
 from .storage import Storage
 from .system import CLEAR_DATA_CONFIRM_TOKEN, System
 from .tray import Tray
+from .webview import (
+    EventSubscription,
+    Request,
+    WebView,
+    WebViewBounds,
+    on_app_event,
+    on_webview_event,
+    on_window_event,
+)
 from .window import Backdrop, Theme, Window
 
-__version__ = "2.3.3"
+__version__ = "3.3.0"
 __author__ = "JadeView Team"
 __license__ = "MIT"
 
@@ -114,6 +123,14 @@ __all__ = [
     "RGBA",
     "WebViewWindowOptions",
     "WebViewSettings",
+    # WebView / 请求 / 事件订阅 (JadeView 3.x)
+    "WebView",
+    "WebViewBounds",
+    "Request",
+    "EventSubscription",
+    "on_app_event",
+    "on_window_event",
+    "on_webview_event",
     # Events
     "EventEmitter",
     # Exceptions

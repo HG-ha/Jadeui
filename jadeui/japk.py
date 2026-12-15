@@ -48,6 +48,31 @@ class Japk:
         return dll
 
     @classmethod
+    def mount_capabilities(cls) -> Optional[dict]:
+        """查询当前平台的 JAPK 挂载能力（JadeView 3.x）
+
+        Returns:
+            ``{"backend": int, "available": bool, "read_only": bool,
+            "caches_plaintext_to_disk": bool, "original_archive_prefix": bool}``；
+            运行库缺少该接口时返回 ``None``。
+        """
+        from .core.types import JapkMountCapabilities
+
+        dll = cls._dll()
+        if not dll.has_function("get_japk_mount_capabilities"):
+            return None
+        caps = JapkMountCapabilities()
+        if dll.get_japk_mount_capabilities(ctypes.byref(caps)) != 0:
+            return None
+        return {
+            "backend": caps.backend,
+            "available": bool(caps.available),
+            "read_only": bool(caps.read_only),
+            "caches_plaintext_to_disk": bool(caps.caches_plaintext_to_disk),
+            "original_archive_prefix": bool(caps.original_archive_prefix),
+        }
+
+    @classmethod
     def set_public_key(cls, public_key: str) -> None:
         """Set Ed25519 public key (Base64). After this, only signed packages are accepted."""
         dll = cls._dll()

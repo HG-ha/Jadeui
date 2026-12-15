@@ -164,6 +164,35 @@ class IPCManager:
         """Broadcast an IPC message to all windows (not implemented)"""
         logger.warning("broadcast() not implemented - would need window enumeration")
 
+    def send_to_view(self, webview_id: int, channel: str, message: str) -> None:
+        """向指定 WebView 发送 IPC 消息（多 WebView 场景）
+
+        Args:
+            webview_id: 目标 WebView ID
+            channel: IPC 通道名
+            message: 消息内容
+
+        Raises:
+            IPCError: If message sending fails
+        """
+        dll = self.dll_manager.dll
+        if dll is None:
+            raise IPCError("DLL not loaded")
+        message_bytes = message.encode("utf-8")
+        pointer = self.dll_manager.jade_text_create(message_bytes)
+        content = message_bytes
+        if pointer:
+            import ctypes as _ctypes
+
+            content = _ctypes.cast(pointer, _ctypes.c_char_p)
+        result = dll.send_ipc_message(
+            int(webview_id),
+            channel.encode("utf-8"),
+            content,
+        )
+        if result != 1:
+            raise IPCError(f"Failed to send IPC message to webview {webview_id} on '{channel}'")
+
     def _handle_message(self, window_id: int, channel: str, message: bytes):
         """Internal message handler dispatcher
 

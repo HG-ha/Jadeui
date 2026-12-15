@@ -7,10 +7,12 @@ Window management for JadeUI applications.
 from __future__ import annotations
 
 import ctypes
+import inspect
 import logging
+import time
 from json import dumps as _json_dumps
 from json import loads as _json_loads
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
 from .core import DLLManager
 from .core.types import (
@@ -23,6 +25,9 @@ from .core.types import (
 )
 from .events import EventEmitter
 from .exceptions import WindowCreationError
+
+if TYPE_CHECKING:
+    from .webview import WebView
 
 # Type variables for callback decorators
 F = TypeVar("F", bound=Callable[..., Any])
@@ -117,6 +122,28 @@ def _extract_download(d: Dict) -> tuple:
     )
 
 
+def _extract_payload(d: Dict) -> tuple:
+    """把事件 payload 原样作为单个参数传给回调"""
+    return (d,)
+
+
+def _accepts_arguments(callback: Callable[..., Any]) -> bool:
+    """回调是否接受位置参数（用于给 window-closing 追加 payload 时保持兼容）"""
+    try:
+        parameters = inspect.signature(callback).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.kind
+        in (
+            parameter.POSITIONAL_ONLY,
+            parameter.POSITIONAL_OR_KEYWORD,
+            parameter.VAR_POSITIONAL,
+        )
+        for parameter in parameters
+    )
+
+
 # Event extractors mapping: event_name -> (extractor, pass_dict_if_no_extractor)
 _EVENT_EXTRACTORS: Dict[str, Callable[[Dict], tuple]] = {
     # Window events
@@ -126,7 +153,7 @@ _EVENT_EXTRACTORS: Dict[str, Callable[[Dict], tuple]] = {
     "window-fullscreen": _extract_fullscreen,  # v1.2+
     "window-focused": _extract_none,
     "window-blurred": _extract_none,
-    "window-closing": _extract_none,
+    "window-closing": _extract_payload,
     "window-created": _extract_none,
     "window-closed": _extract_none,
     "window-destroyed": _extract_none,
@@ -321,6 +348,9 @@ class Window(EventEmitter):
         self._js_callbacks: Dict[int, Callable[[Any], Any]] = {}
         self._js_callback_id_counter: int = 0
 
+        # 通过 add_webview 创建的附加视图（默认视图按需查询）
+        self._webviews: List[Any] = []
+
     # 需要通过 jade_on 注册到 DLL 的事件列表
     # 参考: https://jade.run/guides/communication-api
     JADE_ON_EVENTS = {
@@ -473,24 +503,32 @@ class Window(EventEmitter):
         return callback
 
     def on_closing(
-        self, callback: Callable[[], Union[bool, int, None]]
-    ) -> Callable[[], Union[bool, int, None]]:
+        self, callback: Callable[..., Union[bool, int, None]]
+    ) -> Callable[..., Union[bool, int, None]]:
         """Register a callback for window closing events.
 
         Return True or 1 to prevent the window from closing.
 
         Args:
             callback: Function to call when window is about to close.
+                可声明 ``payload`` 参数接收事件内容（如 ``{"source": "system"}``），
+                无参回调保持原有写法。
                 Returns: True/1 to prevent closing, False/0/None to allow.
 
         Example:
             @window.on_closing
-            def handle_closing():
-                if has_unsaved_changes:
-                    return True  # Prevent closing
+            def handle_closing(payload):
+                print("closing from", payload.get("source"))
                 return False  # Allow closing
         """
-        self._register_jade_on_event("window-closing", callback)
+        if _accepts_arguments(callback):
+            self._register_jade_on_event("window-closing", callback)
+        else:
+
+            def _closing_adapter(_payload: Optional[Dict[str, Any]] = None):
+                return callback()
+
+            self._register_jade_on_event("window-closing", _closing_adapter)
         return callback
 
     def on_state_changed(self, callback: Callable[[bool], Any]) -> Callable[[bool], Any]:
@@ -1032,6 +1070,119 @@ class Window(EventEmitter):
         # Run message loop
         app.run()
 
+    # ==================== WebView 对象（JadeView 3.x） ====================
+
+    @property
+    def default_webview(self) -> Optional["WebView"]:
+        """窗口的默认 WebView（窗口就绪后可用）"""
+        from .webview import WebView
+
+        if self.id is None or not self.dll_manager.has_function("get_default_webview"):
+            return None
+        view_id = int(self.dll_manager.get_default_webview(self.id))
+        return WebView(view_id, self) if view_id else None
+
+    @property
+    def webviews(self) -> List["WebView"]:
+        """本窗口下的全部 WebView"""
+        from .core.types import WebViewIdArray
+        from .webview import WebView
+
+        if self.id is None or not self.dll_manager.has_function("get_window_webviews"):
+            return []
+        ids = WebViewIdArray()
+        if self.dll_manager.get_window_webviews(self.id, ctypes.byref(ids)) != 0:
+            return []
+        try:
+            return [WebView(int(ids.ids[index]), self) for index in range(ids.count)]
+        finally:
+            self.dll_manager.free_webview_id_array(ctypes.byref(ids))
+
+    def add_webview(
+        self,
+        url: str = "about:blank",
+        *,
+        bounds: Any = None,
+        settings: Optional[WebViewSettings] = None,
+    ) -> "WebView":
+        """在本窗口追加 WebView
+
+        Args:
+            url: 初始地址
+            bounds: 布局，支持 dict / ``(x, y, width, height)`` / ``WebViewBounds``；
+                    省略表示铺满窗口
+            settings: ``WebViewSettings``，省略使用默认设置
+        """
+        from .webview import WebView, to_bounds
+
+        if self.id is None:
+            raise WindowCreationError("窗口尚未创建，无法添加 WebView")
+        if settings is None:
+            settings = WebViewSettings()
+        box = to_bounds(bounds)
+        view_id = int(
+            self.dll_manager.add_webview(
+                self.id,
+                url.encode("utf-8"),
+                ctypes.byref(settings),
+                ctypes.byref(box),
+            )
+        )
+        if not view_id:
+            code, message = self.dll_manager.last_error()
+            raise WindowCreationError(f"add_webview 被运行库拒绝 ({code}): {message}")
+        view = WebView(view_id, self)
+        self._webviews.append(view)
+        return view
+
+    def set_default_webview(self, webview: Any) -> bool:
+        """把指定 WebView 设为窗口默认视图"""
+        if self.id is None:
+            return False
+        view_id = int(getattr(webview, "id", webview))
+        # 运行库成功返回 0（失败为负错误码）
+        return self.dll_manager.set_default_webview(self.id, view_id) == 0
+
+    def state(self) -> Any:
+        """窗口对象状态（``JadeObjectState``）"""
+        from .core.types import JadeObjectState
+
+        if self.id is None:
+            raise WindowCreationError("窗口尚未创建")
+        state = JadeObjectState()
+        code = self.dll_manager.get_window_state(self.id, ctypes.byref(state))
+        if code != 0:
+            raise RuntimeError(f"get_window_state 失败: {code}")
+        return state
+
+    def wait_ready(self, timeout: float = 30.0) -> Any:
+        """等待窗口进入 READY 状态"""
+        from .core.types import (
+            STATE_CRASHED,
+            STATE_DESTROYED,
+            STATE_DESTROYING,
+            STATE_FAILED,
+            STATE_READY,
+        )
+
+        deadline = time.monotonic() + timeout
+        while True:
+            state = self.state()
+            if state.state == STATE_READY:
+                return state
+            if state.state in (
+                STATE_DESTROYING,
+                STATE_DESTROYED,
+                STATE_FAILED,
+                STATE_CRASHED,
+            ):
+                raise WindowCreationError(
+                    f"窗口 {self.id} 未能就绪（state={state.state}, error={state.error_code}）"
+                )
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"窗口 {self.id} 创建仍在等待")
+            time.sleep(0.01)
+
     def focus(self) -> "Window":
         """Focus the window
 
@@ -1476,22 +1627,86 @@ class Window(EventEmitter):
             return 0
         return System.clear_window_resources(int(self.id))
 
+    def set_titlebar_style(
+        self,
+        height: int = -1,
+        *,
+        background_color: Optional[str] = None,
+        foreground_color: Optional[str] = None,
+        button_background_color: Optional[str] = None,
+        button_hover_background_color: Optional[str] = None,
+        button_hover_foreground_color: Optional[str] = None,
+    ) -> "Window":
+        """设置 Windows 默认标题栏 / BarOverlay 的样式
+
+        Args:
+            height: ``-1`` 保持高度，``0`` 复位，``20~100`` 设置 DIP 高度
+            background_color: 标题栏底色
+            foreground_color: 标题与按钮字形颜色
+            button_background_color: 按钮底色
+            button_hover_background_color: 按钮悬浮底色
+            button_hover_foreground_color: 按钮悬浮字形颜色
+
+        颜色传 ``None`` 表示保持，传 ``""`` 表示复位。
+        """
+        if self.id is None or not self.dll_manager.has_function("set_titlebar_style"):
+            return self
+
+        def _color(value: Optional[str]) -> Optional[bytes]:
+            return value.encode("utf-8") if value else None
+
+        self.dll_manager.dll.set_titlebar_style(
+            self.id,
+            int(height),
+            _color(background_color),
+            _color(foreground_color),
+            _color(button_background_color),
+            _color(button_hover_background_color),
+            _color(button_hover_foreground_color),
+        )
+        return self
+
     def set_titlebar_overlay(
         self, height: int = 0, icon_color: str = "", hover_bg: str = ""
     ) -> "Window":
-        """设置标题栏覆盖层样式（Windows）
+        """设置标题栏覆盖层样式（兼容旧接口，映射到 :meth:`set_titlebar_style`）
 
         Args:
             height: 覆盖层高度（<=0 不修改）
             icon_color: 图标颜色十六进制（如 "#FFFFFF"）
             hover_bg: 悬浮背景色十六进制
         """
-        if self.id is not None and self.dll_manager.has_function("set_titlebar_overlay_style"):
-            self.dll_manager.set_titlebar_overlay_style(
+        return self.set_titlebar_style(
+            height,
+            foreground_color=icon_color or None,
+            button_hover_background_color=hover_bg or None,
+        )
+
+    def set_titlebar_components(
+        self,
+        back: bool = True,
+        refresh: bool = True,
+        icon: bool = True,
+        minimize: bool = True,
+        maximize: bool = True,
+    ) -> "Window":
+        """设置 Windows 默认标题栏/覆盖层的按钮开关"""
+        if self.id is not None and self.dll_manager.has_function("set_titlebar_components"):
+            self.dll_manager.set_titlebar_components(
                 self.id,
-                height,
-                icon_color.encode("utf-8") if icon_color else None,
-                hover_bg.encode("utf-8") if hover_bg else None,
+                int(back),
+                int(refresh),
+                int(icon),
+                int(minimize),
+                int(maximize),
+            )
+        return self
+
+    def set_border_color(self, color: str) -> "Window":
+        """设置自绘窗口边框颜色；传空字符串恢复默认"""
+        if self.id is not None and self.dll_manager.has_function("set_window_border_color"):
+            self.dll_manager.set_window_border_color(
+                self.id, color.encode("utf-8") if color else b""
             )
         return self
 
@@ -1573,24 +1788,25 @@ class Window(EventEmitter):
                 self._ensure_js_result_handler()
 
                 # 包装脚本以返回 callbackId
-                # JadeView 2.x: 前端 IPC 统一用 jade.invoke（jade.ipcSend 已移除）
+                # 3.x 页面可能引入官方 Web SDK（window.jade），也可能直接用运行库桥
                 wrapped_script = f"""
 (function() {{
+    function report(payload) {{
+        var body = JSON.stringify(payload);
+        if (typeof jade !== 'undefined' && jade && jade.invoke) {{
+            jade.invoke('__js_result__', body);
+        }} else if (window.__JADEVIEW_INTERNALS__
+                   && window.__JADEVIEW_INTERNALS__.request) {{
+            window.__JADEVIEW_INTERNALS__.request('__js_result__', body);
+        }} else {{
+            console.warn('[jadeui] no JadeView bridge available for JS result');
+        }}
+    }}
     try {{
         var result = eval({repr(script)});
-        if (typeof jade !== 'undefined' && jade.invoke) {{
-            jade.invoke('__js_result__', JSON.stringify({{
-                callbackId: {callback_id},
-                result: result
-            }}));
-        }}
+        report({{ callbackId: {callback_id}, result: result }});
     }} catch (e) {{
-        if (typeof jade !== 'undefined' && jade.invoke) {{
-            jade.invoke('__js_result__', JSON.stringify({{
-                callbackId: {callback_id},
-                error: e.message
-            }}));
-        }}
+        report({{ callbackId: {callback_id}, error: e.message }});
     }}
 }})();
 """
@@ -1735,13 +1951,27 @@ class Window(EventEmitter):
         if isinstance(frame_style, str):
             frame_style = frame_style.encode("utf-8")
 
-        # Create window options (JadeView 2.x)
+        # JadeView 3.x 的创建期样式：显式传入时优先生效（frame_style 作为回退）
+        title_bar_style = self._options.get("title_bar_style")
+        if isinstance(title_bar_style, str):
+            title_bar_style = title_bar_style.encode("utf-8")
+        background_material = self._options.get("background_material")
+        if isinstance(background_material, str):
+            background_material = background_material.encode("utf-8")
+
+        # Create window options (JadeView 3.x)
         window_options = WebViewWindowOptions(
             title=self._title.encode("utf-8"),
             width=self._width,
             height=self._height,
             resizable=self._options.get("resizable", True),
             frame_style=frame_style,
+            noframe=self._options.get("noframe"),
+            title_bar_style=title_bar_style,
+            background_material=background_material,
+            titlebar_back=self._options.get("titlebar_back", 1),
+            titlebar_refresh=self._options.get("titlebar_refresh", 1),
+            titlebar_icon=self._options.get("titlebar_icon", 1),
             transparent=self._options.get("transparent", False),
             background_color=background_color,
             always_on_top=self._options.get("always_on_top", False),
@@ -1760,7 +1990,7 @@ class Window(EventEmitter):
             hide_window=self._options.get("hide_window", False),
             use_page_icon=self._options.get("use_page_icon", True),
             content_protection=self._options.get("content_protection", False),
-            auto_save_state=self._options.get("auto_save_state", False),  # JadeView 2.x
+            auto_save_state=self._options.get("auto_save_state", False),
             skip_taskbar=self._options.get("skip_taskbar", False),
             no_activate=self._options.get("no_activate", False),
         )
@@ -1782,6 +2012,7 @@ class Window(EventEmitter):
             background_throttling=self._options.get("background_throttling", False),
             allow_right_click=allow_right_click,
             ua=user_agent.encode("utf-8") if user_agent else None,
+            # JadeView 3.3 不再注入 window.jade，页面需自行引入官方 Web SDK
             preload_js=preload_js.encode("utf-8") if preload_js else None,
             allow_fullscreen=self._options.get("allow_fullscreen", True),
             postmessage_whitelist=postmessage_whitelist.encode("utf-8")
@@ -1799,10 +2030,25 @@ class Window(EventEmitter):
         # Prepare URL
         url_bytes = self._url.encode("utf-8") if self._url else b""
 
+        # JadeView 3.x: 内容保护/状态保存/闪屏/圆角走独立的 features 结构
+        window_features = window_options.to_features(
+            splash=self._options.get("splash"),
+            corner_radius=int(self._options.get("corner_radius", 0) or 0),
+        )
+
         # Create window
         try:
             use_native_borderless = bool(self._options.get("native_borderless"))
-            if use_native_borderless and self.dll_manager.has_function(
+            if not self._options.get("with_webview", True) and self.dll_manager.has_function(
+                "create_window"
+            ):
+                # 只建原生窗口，不附带 WebView（后续可用 add_webview 挂载）
+                self.id = self.dll_manager.create_window(
+                    0,
+                    ctypes.byref(window_options),
+                    ctypes.byref(window_features),
+                )
+            elif use_native_borderless and self.dll_manager.has_function(
                 "create_borderless_webview_window"
             ):
                 # 专用无边框 API：仅接受 url + WebViewSettings（无 WindowOptions）
@@ -1820,6 +2066,7 @@ class Window(EventEmitter):
                     0,  # parent window ID
                     ctypes.byref(window_options),
                     ctypes.byref(settings),
+                    ctypes.byref(window_features),
                 )
 
             if self.id == 0:

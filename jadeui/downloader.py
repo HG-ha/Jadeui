@@ -25,12 +25,12 @@ GITHUB_REPO = "JadeViewDocs/JadeView"
 GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download"
 
 # SDK 适配的 JadeView API/ABI 版本。自动更新只允许在同一 release tag
-# 内更新构建号，不跨 2.3 -> 2.4 这样的兼容性边界。
-DLL_API_VERSION = "2.3.0"
+# 内更新构建号，不跨 3.3 -> 3.4 这样的兼容性边界。
+DLL_API_VERSION = "3.3.0"
 DLL_VERSION = DLL_API_VERSION
 
-# 构建号（JadeView 2.x 发布包文件名为 vX.Y.Z.<BUILD>）
-DLL_BUILD = "26G02"
+# 构建号（JadeView 3.x 发布包文件名为 vX.Y.Z.<BUILD>）
+DLL_BUILD = "26L10"
 
 # 兼容旧代码
 VERSION = DLL_VERSION
@@ -281,6 +281,7 @@ def find_dll() -> Optional[Path]:
     """Find the native library file in known locations
 
     Search order:
+    0. ``JADEVIEW_LIBRARY`` 环境变量（显式指定，本地开发优先）
     1. Package internal dll directory (installed with wheel)
     2. Project root JadeView_{platform}_{arch}_v{version}.{build} directory
     3. Current working directory
@@ -289,6 +290,14 @@ def find_dll() -> Optional[Path]:
     Returns:
         Path to native library if found, None otherwise
     """
+    override = os.environ.get("JADEVIEW_LIBRARY")
+    if override:
+        override_path = Path(override)
+        if override_path.exists():
+            logger.debug(f"Using JADEVIEW_LIBRARY: {override_path}")
+            return override_path
+        logger.warning(f"JADEVIEW_LIBRARY 指向的文件不存在: {override}")
+
     platform_tag = get_platform_tag()
     arch = get_architecture()
     dll_name = get_dll_filename(arch, platform_tag)

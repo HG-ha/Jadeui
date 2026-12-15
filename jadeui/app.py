@@ -74,10 +74,13 @@ class JadeUIApp(EventEmitter):
         self._log_file: Optional[str] = None
         self._data_directory: Optional[str] = None
         self._shutting_down = False
+        self._app_ready = False
         self._run_stop_event = threading.Event()
 
         # Callback references to prevent garbage collection
         self._callbacks: list = []
+        # WebView 权限决策回调（3.x）
+        self._permission_callback: Any = None
 
         # Global event manager
         self._global_events: Optional[GlobalEventManager] = None
@@ -375,6 +378,7 @@ class JadeUIApp(EventEmitter):
         """Handle app-ready event"""
         try:
             if success == 1 and reason == "success":
+                self._app_ready = True
                 logger.info("JadeUI app ready")
                 self.emit("ready")
             else:
@@ -563,6 +567,51 @@ class JadeUIApp(EventEmitter):
         except Exception as e:
             logger.error(f"Error during cleanup: {e}")
 
+    def set_permission_handler(
+        self,
+        handler: Optional[Callable[[int, str], Any]],
+    ) -> "JadeUIApp":
+        """设置 WebView 权限决策回调（JadeView 3.x）
+
+        Args:
+            handler: ``handler(webview_id, request_json)``，可返回：
+
+                     - ``True`` 允许 / ``False`` 走运行库默认
+                     - ``1`` 允许 / ``0`` 默认 / ``-1`` 拒绝（原样透传）
+
+                     传 None 清除回调。
+        """
+        dll = self.dll_manager
+        if not dll.has_function("set_webview_permission_handler"):
+            logger.warning("set_webview_permission_handler 不可用，需要 JadeView 3.x")
+            return self
+
+        if handler is None:
+            self._permission_callback = None
+            if dll.has_function("clear_webview_permission_handler"):
+                dll.clear_webview_permission_handler()
+            return self
+
+        from .core.types import PermissionCallback
+
+        @PermissionCallback
+        def _permission(webview_id: int, request: bytes) -> int:
+            try:
+                payload = request.decode("utf-8", "replace") if request else ""
+                decision = handler(int(webview_id), payload)
+                if isinstance(decision, bool):
+                    return 1 if decision else 0
+                if isinstance(decision, int) and decision in (-1, 0, 1):
+                    return decision
+                return 0
+            except Exception as e:
+                logger.error(f"权限回调异常: {e}")
+                return 0
+
+        self._permission_callback = _permission
+        dll.set_webview_permission_handler(_permission)
+        return self
+
     def is_ready(self) -> bool:
         """Check if the application is initialized and ready
 
@@ -570,6 +619,14 @@ class JadeUIApp(EventEmitter):
             True if app is ready
         """
         return self._initialized
+
+    def is_app_ready(self) -> bool:
+        """是否已收到运行库的 app-ready（窗口/协议服务可安全创建）
+
+        ``JadeView_init`` 会立即返回并异步启动 GUI 线程，``app_signature``
+        等配置要等 app-ready 才生效，因此依赖这些配置的调用要等这个状态。
+        """
+        return self._app_ready
 
     @property
     def dev_tools_enabled(self) -> bool:
