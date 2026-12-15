@@ -207,6 +207,7 @@ class GlobalEventManager:
     def __init__(self, dll_manager: "DLLManager"):
         self.dll_manager = dll_manager
         self._callbacks: Dict[str, Any] = {}  # Store ctypes callbacks
+        self._callback_ids: Dict[str, int] = {}  # jade_on 返回的回调 ID
 
     def register(self, event: str, callback: Callable) -> None:
         """Register a global event handler with the DLL
@@ -219,22 +220,47 @@ class GlobalEventManager:
         self._callbacks[event] = callback
 
         # Register with DLL
-        self.dll_manager.jade_on(
+        callback_id = self.dll_manager.jade_on(
             event.encode("utf-8"),
             ctypes.cast(callback, ctypes.c_void_p),
         )
+        if callback_id:
+            self._callback_ids[event] = int(callback_id)
         logger.info(f"Registered global event: {event}")
 
-    def unregister(self, event: str) -> None:
+    def unregister(self, event: str, wait: bool = False) -> bool:
         """Unregister a global event handler
 
         Args:
             event: Event name
+            wait: 为 True 时改用 ``jade_off_wait``，等已开始的回调全部返回后才继续；
+                注销后立即释放回调上下文时必须使用
+
+        Returns:
+            True 表示已提交注销
         """
-        if event in self._callbacks:
-            self.dll_manager.jade_off(event.encode("utf-8"))
-            del self._callbacks[event]
-            logger.info(f"Unregistered global event: {event}")
+        if event not in self._callbacks:
+            return False
+
+        callback_id = self._callback_ids.pop(event, 0)
+        if wait and callback_id and self.dll_manager.has_function("jade_off_wait"):
+            request_id = int(self.dll_manager.jade_off_wait(event.encode("utf-8"), callback_id))
+            if request_id:
+                # 延迟导入避免 events <-> webview 循环依赖
+                from .webview import Request
+
+                try:
+                    Request(request_id, self.dll_manager).wait()
+                except (RuntimeError, TimeoutError) as e:
+                    logger.warning(f"jade_off_wait 等待失败: {e}")
+            else:
+                self.dll_manager.jade_off(event.encode("utf-8"), callback_id)
+        else:
+            self.dll_manager.jade_off(event.encode("utf-8"), callback_id)
+
+        del self._callbacks[event]
+        logger.info(f"Unregistered global event: {event}")
+        return True
 
     def list_events(self) -> list[str]:
         """Get list of registered global events

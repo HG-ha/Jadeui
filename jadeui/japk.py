@@ -73,6 +73,123 @@ class Japk:
         }
 
     @classmethod
+    def register(cls, path: Union[str, Path]) -> int:
+        """校验（并按需解密）一个 JAPK 包，返回 ``archive_id``（JadeView 3.x）
+
+        包保持原位、不整体解压；失败抛出 :class:`JapkError`
+        （含 ``jade_last_error_code`` / ``jade_last_error_message``）。
+
+        Args:
+            path: ``.japk`` 文件路径
+
+        Returns:
+            ``archive_id``，用于 :meth:`mount` / :meth:`unregister`
+        """
+        dll = cls._dll()
+        if not dll.has_function("register_japk"):
+            raise JapkError("当前 DLL 不支持 register_japk")
+        archive_path = Path(path).resolve()
+        if not archive_path.is_file():
+            raise JapkError(f"JAPK 文件不存在: {archive_path}")
+        archive_id = int(dll.register_japk(str(archive_path).encode("utf-8")))
+        if not archive_id:
+            code, message = dll.last_error()
+            raise JapkError(f"register_japk 失败 ({code}): {message}", code=code)
+        return archive_id
+
+    @classmethod
+    def register_loaded(cls) -> int:
+        """把已加载的内存包登记为可挂载包，返回 ``archive_id``（JadeView 3.x）
+
+        不会再次解密；内存包在 :meth:`mount` 时必须显式传 ``mount_root``。
+        """
+        dll = cls._dll()
+        if not dll.has_function("register_loaded_japk"):
+            raise JapkError("当前 DLL 不支持 register_loaded_japk")
+        archive_id = int(dll.register_loaded_japk())
+        if not archive_id:
+            code, message = dll.last_error()
+            raise JapkError(f"register_loaded_japk 失败 ({code}): {message}", code=code)
+        return archive_id
+
+    @classmethod
+    def unregister(cls, archive_id: int) -> bool:
+        """退役已登记的包；挂载点需另行 :meth:`unmount`（JadeView 3.x）
+
+        已打开的原生句柄保持可用，挂载点只是不再接受新的打开请求。
+        """
+        dll = cls._dll()
+        if not dll.has_function("unregister_japk"):
+            raise JapkError("当前 DLL 不支持 unregister_japk")
+        return dll.unregister_japk(int(archive_id)) == 0
+
+    @classmethod
+    def mount(cls, archive_id: int, mount_root: Optional[Union[str, Path]] = None) -> int:
+        """把已登记的包挂载为虚拟目录，返回 ``mount_id``（JadeView 3.x）
+
+        Args:
+            archive_id: :meth:`register` / :meth:`register_loaded` 的返回值
+            mount_root: 挂载点；``None`` 使用包路径去掉 ``.japk``（``app.japk`` → ``app/``）
+
+        Returns:
+            ``mount_id``；失败抛出 :class:`JapkError`（含最近一次错误码与描述）
+        """
+        dll = cls._dll()
+        if not dll.has_function("mount_japk"):
+            raise JapkError("当前 DLL 不支持 mount_japk")
+        root = str(Path(mount_root).resolve()).encode("utf-8") if mount_root else None
+        mount_id = int(dll.mount_japk(int(archive_id), root))
+        if not mount_id:
+            code, message = dll.last_error()
+            raise JapkError(f"mount_japk 失败 ({code}): {message}", code=code)
+        return mount_id
+
+    @classmethod
+    def unmount(cls, mount_id: int) -> bool:
+        """卸载挂载点（JadeView 3.x）
+
+        ``BUSY`` 表示仍有文件/目录迭代器/映射占用：释放后重试。
+        """
+        dll = cls._dll()
+        if not dll.has_function("unmount_japk"):
+            raise JapkError("当前 DLL 不支持 unmount_japk")
+        return dll.unmount_japk(int(mount_id)) == 0
+
+    @classmethod
+    def mount_root(cls, mount_id: int) -> Optional[str]:
+        """返回挂载点路径（JadeView 3.x），未知 ``mount_id`` 返回 ``None``"""
+        dll = cls._dll()
+        if not dll.has_function("get_japk_mount_root"):
+            return None
+        ptr = dll.get_japk_mount_root(int(mount_id))
+        if not ptr:
+            return None
+        try:
+            return ctypes.cast(ptr, ctypes.c_char_p).value.decode("utf-8")
+        finally:
+            jade_text_free(ptr)
+
+    @classmethod
+    def mount_state(cls, mount_id: int) -> Optional[dict]:
+        """查询挂载点健康状态（JadeView 3.x）
+
+        Returns:
+            ``{"healthy": bool, "active_handles": int}``；未知 ``mount_id`` 返回 ``None``。
+        """
+        from .core.types import JapkMountState
+
+        dll = cls._dll()
+        if not dll.has_function("get_japk_mount_state"):
+            return None
+        state = JapkMountState()
+        if dll.get_japk_mount_state(int(mount_id), ctypes.byref(state)) != 0:
+            return None
+        return {
+            "healthy": bool(state.healthy),
+            "active_handles": state.active_handles,
+        }
+
+    @classmethod
     def set_public_key(cls, public_key: str) -> None:
         """Set Ed25519 public key (Base64). After this, only signed packages are accepted."""
         dll = cls._dll()
