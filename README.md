@@ -33,8 +33,10 @@ JadeUI 是 [JadeView](https://jade.run) 的 Python SDK，让你可以使用 Pyth
 - **窗口集成增强** - 不进任务栏、不抢焦点、窗口层级、HWND 反查窗口 ID (v2.3.0+)
 - **打包体积** - 极小的依赖，打包后体积仅有8MB左右
 
-> 本版本对应 JadeView 原生 **v3.3.0 (Build 26L01, ABI 0x00030004)**。
-> 3.x 移除了命令式菜单 API 与页面自动注入的 `window.jade`：右键菜单改走声明式模板，
+> 当前 SDK 对齐 JadeView 原生 **v3.3.0（基准构建 26L01，ABI `0x00030004`）**。
+> 新增的 Python 接口与已发布版本的区别，见[3.3 用法](docs/JADEVIEW_3_3.md)。
+>
+> 3.x 的右键菜单使用声明式模板。JadeView 3.3 不再自动注入 `window.jade`，
 > 前端需自行引入官方 Web SDK（示例见
 > [examples/ipc_demo](examples/ipc_demo/web/index.html)）：
 >
@@ -74,11 +76,11 @@ jadeui build --packager pyinstaller  # 可选 PyInstaller
 
 ## JadeView DLL 更新规则
 
-JadeUI SDK 只会在已适配的 JadeView API 版本内自动选择最新构建号。例如 `2.3.0.26G02` 可以自动更新到同一 tag 下的后续 build，但不会自动跨到 `2.4` 或其它 release tag。
+JadeUI 只在 SDK 对应的 JadeView 发行标签内选择最新构建。当前查询的是原生库的 `v3.3.0` 标签；查不到匹配的构建时回退到 `26L01`。
 
 ```bash
 jadeui download                 # 下载当前 SDK 适配版本的最新 build
-jadeui download --build 26G02   # 固定下载指定 build
+jadeui download --build 26L01   # 固定下载指定构建
 # 兼容旧命令:
 jadeui-download
 ```
@@ -87,7 +89,7 @@ jadeui-download
 
 - Windows: `x86` / `x64` / `arm64`，下载 `JadeView_win_{arch}_*.zip`，加载 `JadeView_{arch}.dll`
 
-跨 minor/major 的原生版本升级（如 `2.2` -> `2.3`）可能包含 ABI/API 变化，必须由 SDK 显式适配后再升级。
+切换到其他发行标签（包括修订版）不属于自动更新，需要由 SDK 明确适配。
 
 ## 快速开始
 
@@ -152,15 +154,11 @@ app.run()
 
 ### IPC 回调的来源 ID
 
-常规 `ipc.on` 和 `ipc.register_handler` 的回调第一个参数仍是父窗口 ID，可以继续传给
-`Window.get_window_by_id()`。需要区分同一窗口里的多个 WebView 时，请显式指定
-`source_webview=True`，回调会收到发起 `jade.invoke` 的 WebView ID。
-
-```python
-@ipc.on("identify-view", source_webview=True)
-def identify_view(webview_id, message):
-    return str(webview_id)
-```
+`ipc.on()` 和 `ipc.register_handler()` 默认把父窗口 ID 传给回调，可直接用
+`Window.get_window_by_id(window_id)` 找窗口。需要区分同一窗口里的多个 WebView 时，
+在包含 [#5](https://github.com/HG-ha/Jadeui/pull/5) 的源码版本上，显式传入
+`source_webview=True` 即可收到发起 `jade.invoke` 的 WebView ID。
+PyPI 的 `jadeui==3.3.0` 不支持此参数。完整示例见[3.3 用法](docs/JADEVIEW_3_3.md)。
 
 ## 示例项目
 
@@ -170,6 +168,7 @@ def identify_view(webview_id, message):
 |------|------|
 | [simple](./examples/simple) | **最简示例** - 几行代码创建应用 |
 | [calculator](./examples/calculator) | 基础计算器，展示窗口创建和 IPC 通信 |
+| [ipc_demo](./examples/ipc_demo) | 在页面调用 Python，取得返回结果或触发窗口操作 |
 | [backdrop_demo](./examples/backdrop_demo) | Windows 11 Mica/Acrylic 背景效果 |
 | [router_demo](./examples/router_demo) | 内置路由系统实现多页面应用 |
 | [custom_template](./examples/custom_template) | 自定义 HTML 模板和样式 |
@@ -190,7 +189,8 @@ def identify_view(webview_id, message):
 
 ## API 文档
 
-完整文档请访问: https://jade.run/python-sdk
+- [JadeView 3.3 的 Python 用法](docs/JADEVIEW_3_3.md)：多 WebView、IPC、类型化事件、资源投递与 JAPK 挂载。
+- [官网 Python SDK 文档](https://jade.run/sdks/python-sdk)：其中标注为 2.3.x 的示例请不要与 3.3 混用。
 
 ## 前端资源包（JAPK）
 
@@ -229,7 +229,7 @@ jadeui build app.py -o your_app --packager pyinstaller
 
 ## 系统要求
 
-- **操作系统**: Windows 10/11
+- **操作系统**: Windows 10/11，需安装 WebView2 Runtime
 - **Python**: 3.7+
 - **Python 架构**: Windows 支持 x86 / x64 / arm64。JadeUI 会按 Python 解释器架构下载匹配的 JadeView 原生库。
 
@@ -241,8 +241,7 @@ MIT License
 
 ## 链接
 
-- [Python SDK 文档](https://jade.run/python-sdk)
+- [Python SDK 文档](https://jade.run/sdks/python-sdk)
 - [JadeView 官网](https://jade.run)
 - [GitHub](https://github.com/HG-ha/Jadeui)
 - [PyPI](https://pypi.org/project/jadeui/)
-
