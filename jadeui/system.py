@@ -31,6 +31,10 @@ CLEAR_DATA_CONFIRM_TOKEN = "I_UNDERSTAND_CLEAR_DATA"
 # register_resource / get_file_icon：永不过期（unsigned 语义下的 -1）
 _TTL_NEVER = 0xFFFFFFFF
 
+# register_resource_ex 的投递方式（对应 JADE_RESOURCE_CONTROLLED / JADE_RESOURCE_NATIVE）
+RESOURCE_MODE_CONTROLLED = 0
+RESOURCE_MODE_NATIVE = 1
+
 
 def _dll() -> DLLManager:
     dll = DLLManager()
@@ -279,6 +283,61 @@ class System:
         return buf.value.decode("utf-8", "replace")
 
     @staticmethod
+    def register_resource_ex(
+        path: str,
+        webview_id: int = 0,
+        ttl_seconds: Optional[int] = None,
+        mode: Union[str, int] = "controlled",
+        buffer_size: int = 4096,
+    ) -> Optional[str]:
+        """按显式投递方式注册安全资源（JadeView 3.x）
+
+        Args:
+            path: 本地文件绝对路径（不可为目录）
+            webview_id: 归属 WebView；``0`` 表示全局（原生模式不支持全局）
+            ttl_seconds: 过期秒数；``None``/``0`` 用默认（约 6 秒），``-1`` 永不过期
+                （原生模式要求永不过期）
+            mode: ``"controlled"``（严格资源处理器）或 ``"native"``（原生文件模式；
+                仅 Windows，需私有就绪 WebView、独占命名 Profile 与硬链接支持）
+            buffer_size: URL 输出缓冲大小
+
+        Returns:
+            资源 URL；失败返回 ``None``（原生模式为 HTTPS，受控模式为 ``jade://`` 路径）
+        """
+        from .core.types import ResourceOptions
+
+        dll = _dll()
+        if not dll.has_function("register_resource_ex"):
+            logger.warning("register_resource_ex 不可用，需要 JadeView 3.x")
+            return None
+
+        if isinstance(mode, str):
+            name = mode.lower()
+            modes = {
+                "controlled": RESOURCE_MODE_CONTROLLED,
+                "native": RESOURCE_MODE_NATIVE,
+            }
+            if name not in modes:
+                raise ValueError(f"不支持的安全资源投递方式: {mode!r}")
+            mode_value = modes[name]
+        else:
+            mode_value = int(mode)
+
+        options = ResourceOptions(mode_value)
+        buf = ctypes.create_string_buffer(buffer_size)
+        result = dll.register_resource_ex(
+            path.encode("utf-8"),
+            int(webview_id),
+            _normalize_ttl(ttl_seconds),
+            ctypes.byref(options),
+            buf,
+            buffer_size,
+        )
+        if result != 1:
+            return None
+        return buf.value.decode("utf-8", "replace")
+
+    @staticmethod
     def unregister_resource(token_or_url: str) -> bool:
         """注销已注册的安全资源（传 token 或完整 URL）。"""
         dll = _dll()
@@ -363,6 +422,30 @@ class System:
             }
         finally:
             dll.free_resource_delivery_info(ctypes.byref(info))
+
+    @staticmethod
+    def get_resource_delivery_mode(url: str, webview_id: int = 0) -> Optional[str]:
+        """查询已注册资源的实际投递方式（JadeView 3.x）
+
+        Args:
+            url: 注册时返回的完整资源 URL
+            webview_id: 归属 WebView；全局资源用 ``0``
+
+        Returns:
+            ``"native"`` 或 ``"controlled"``；未注册或运行库不支持时返回 ``None``
+        """
+        dll = _dll()
+        if not dll.has_function("get_resource_delivery_mode"):
+            return None
+        mode = ctypes.c_uint32(0)
+        result = dll.get_resource_delivery_mode(
+            url.encode("utf-8"),
+            int(webview_id),
+            ctypes.byref(mode),
+        )
+        if result != 0:
+            return None
+        return "native" if mode.value == RESOURCE_MODE_NATIVE else "controlled"
 
     # ==================== 打印 ====================
 

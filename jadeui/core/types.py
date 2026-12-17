@@ -674,6 +674,27 @@ class JapkMountCapabilities(ctypes.Structure):
     ]
 
 
+class JapkMountState(ctypes.Structure):
+    """JAPK 挂载状态（get_japk_mount_state）"""
+
+    _fields_ = [
+        ("healthy", ctypes.c_int32),
+        ("active_handles", ctypes.c_size_t),
+    ]
+
+
+class ResourceOptions(ctypes.Structure):
+    """``register_resource_ex`` 的投递方式选项
+
+    ``mode``: ``0``=controlled（默认，JadeView 严格资源处理器），
+    ``1``=native file（原生文件模式）。
+    """
+
+    _fields_ = [
+        ("mode", ctypes.c_uint32),
+    ]
+
+
 class ResourceDeliveryInfo(ctypes.Structure):
     """资源实际投递方式与回退原因（get_resource_delivery_info）
 

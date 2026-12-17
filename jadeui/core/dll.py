@@ -19,6 +19,7 @@ from .types import (
     FileDialogParams,
     JadeAbiInfo,
     JadeContextMenuItemDesc,
+    JadeEvent,
     JadeEventCallback,
     JadeMenuItemDesc,
     JadeMenuPosition,
@@ -26,11 +27,13 @@ from .types import (
     JadeRequestResult,
     JadeWindowFeatures,
     JapkMountCapabilities,
+    JapkMountState,
     MessageBoxParams,
     NotificationParams,
     PermissionCallback,
     ResourceCapabilities,
     ResourceDeliveryInfo,
+    ResourceOptions,
     TrayMenuItemDesc,
     WebViewBounds,
     WebViewBoundsResult,
@@ -264,6 +267,8 @@ class DLLManager:
 
         # Cleanup / exit (JadeView 2.x: 推荐 jadeview_exit, cleanup_all_windows 已废弃)
         self._try_bind("jadeview_exit", [], ctypes.c_int)
+        # 3.x: 显式超时等待事件循环与后台线程退出
+        self._try_bind("jadeview_exit_wait", [ctypes.c_uint32], ctypes.c_int)
         self._try_bind("cleanup_all_windows", [], ctypes.c_int)
 
         # Window management (JadeView 3.x: 增加 features 参数)
@@ -284,6 +289,18 @@ class DLLManager:
         self._try_bind(
             "jade_get_abi_info",
             [ctypes.POINTER(JadeAbiInfo), ctypes.c_size_t],
+            ctypes.c_int,
+        )
+
+        # 按运行库当前版本写入配置结构体默认值（只在 capacity 内写）
+        self._try_bind(
+            "window_options_default",
+            [ctypes.POINTER(WebViewWindowOptions), ctypes.c_size_t],
+            ctypes.c_int,
+        )
+        self._try_bind(
+            "webview_settings_default",
+            [ctypes.POINTER(WebViewSettings), ctypes.c_size_t],
             ctypes.c_int,
         )
 
@@ -399,6 +416,12 @@ class DLLManager:
             "jade_off",
             [ctypes.c_char_p, ctypes.c_uint32],  # event_name, callback_id
             ctypes.c_int,
+        )
+        # 3.x: 注销并返回请求，等已开始的回调全部返回后才完成
+        self._try_bind(
+            "jade_off_wait",
+            [ctypes.c_char_p, ctypes.c_uint32],  # event_name, callback_id
+            ctypes.c_uint64,
         )
 
         # Memory management tools (v1.2.0+)
@@ -618,6 +641,14 @@ class DLLManager:
         )
         self._try_bind("unsubscribe_event", [u64], u64)
 
+        # ---- 回调内事件深拷贝（生命周期超出回调时使用） ----
+        self._try_bind(
+            "event_clone",
+            [ctypes.POINTER(JadeEvent)],
+            ctypes.POINTER(JadeEvent),
+        )
+        self._try_bind("event_free", [ctypes.POINTER(JadeEvent)], None)
+
         # ---- 异步请求 ----
         self._try_bind("get_request_result", [u64, ctypes.POINTER(JadeRequestResult)], i32)
         self._try_bind("free_request_result", [ctypes.POINTER(JadeRequestResult)], None)
@@ -662,6 +693,20 @@ class DLLManager:
             i32,
         )
 
+        # ---- JAPK 3.x 包注册 / 挂载（host_fs） ----
+        self._try_bind("register_japk", [cp], u64)
+        self._try_bind("unregister_japk", [u64], i32)
+        self._try_bind("mount_japk", [u64, cp], u64)
+        self._try_bind("unmount_japk", [u64], i32)
+        # char* 由运行库分配，必须用 jade_text_free 释放，因此取 c_void_p
+        self._try_bind("get_japk_mount_root", [u64], ctypes.c_void_p)
+        self._try_bind(
+            "get_japk_mount_state",
+            [u64, ctypes.POINTER(JapkMountState)],
+            i32,
+        )
+        self._try_bind("register_loaded_japk", [], u64)
+
         # ---- 资源诊断 ----
         self._try_bind(
             "get_resource_capabilities",
@@ -682,6 +727,18 @@ class DLLManager:
             "free_resource_delivery_info",
             [ctypes.POINTER(ResourceDeliveryInfo)],
             None,
+        )
+
+        # ---- 资源投递模式（3.x） ----
+        self._try_bind(
+            "register_resource_ex",
+            [cp, u32, u32, ctypes.POINTER(ResourceOptions), cp, ctypes.c_size_t],
+            i32,
+        )
+        self._try_bind(
+            "get_resource_delivery_mode",
+            [cp, u32, ctypes.POINTER(ctypes.c_uint32)],
+            i32,
         )
 
     def _bind_p3_functions(self) -> None:

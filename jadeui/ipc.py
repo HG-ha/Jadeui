@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import weakref
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from .core import DLLManager
 from .core.types import IpcCallback, IPCHandler
@@ -39,7 +39,7 @@ class IPCManager:
         ipc = IPCManager()
 
         @ipc.on('chat')
-        def handle_chat(message):
+        def handle_chat(window_id, message):
             print(f"Received: {message}")
             return f"Echo: {message}"
 
@@ -58,17 +58,20 @@ class IPCManager:
         if not self.dll_manager.is_loaded():
             self.dll_manager.load()
 
-        self._handlers: Dict[str, Callable[[int, str], Any]] = {}
+        self._handlers: Dict[str, Tuple[Callable[[int, str], Any], bool]] = {}
         self._ipc_callbacks: Dict[str, IpcCallback] = {}
         self._callbacks = []  # Prevent garbage collection
         self._instances.add(self)
 
-    def register_handler(self, channel: str, handler: IPCHandler) -> None:
+    def register_handler(
+        self, channel: str, handler: IPCHandler, *, source_webview: bool = False
+    ) -> None:
         """Register an IPC message handler
 
         Args:
             channel: IPC channel name
-            handler: Function to handle messages on this channel
+            handler: Function receiving the source ID and the message
+            source_webview: Pass the originating WebView ID instead of the default parent window ID
 
         Raises:
             IPCError: If handler registration fails
@@ -76,7 +79,7 @@ class IPCManager:
         if channel in self._handlers:
             logger.warning(f"Handler for channel '{channel}' already exists, replacing")
 
-        self._handlers[channel] = handler
+        self._handlers[channel] = (handler, source_webview)
         self._bind_handler(channel)
 
     def _bind_handler(self, channel: str) -> None:
@@ -87,9 +90,8 @@ class IPCManager:
         # Create ctypes callback (返回 void* - jade_text_create 指针)
         @IpcCallback
         def ipc_callback(webview_id, message):
-            # JadeView 3.x 的 invoke 来源是 WebView，Python 处理器仍接收父窗口 ID。
-            window_id = self.dll_manager.window_id_for_view(webview_id)
-            return self._handle_message(window_id, channel, message)
+            # 与 JadeView.h 一致：invoke 来源就是发起请求的 WebView ID。
+            return self._handle_message(webview_id, channel, message)
 
         old_callback = self._ipc_callbacks.get(channel)
         if old_callback is not None:
@@ -195,30 +197,37 @@ class IPCManager:
         if result != 1:
             raise IPCError(f"Failed to send IPC message to webview {webview_id} on '{channel}'")
 
-    def _handle_message(self, window_id: int, channel: str, message: bytes):
+    def _handle_message(self, webview_id: int, channel: str, message: bytes):
         """Internal message handler dispatcher
 
+        JadeView 传入 WebView ID；默认按 Python SDK 的窗口接口约定转换为父窗口 ID。
         IPC 回调返回 void* (jade_text_create 创建的指针，或 0 表示无返回)
         """
         try:
             message_str = message.decode("utf-8") if message else ""
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
-                    "IPC message received: channel=%s, window_id=%s, message=%s",
+                    "IPC message received: channel=%s, webview_id=%s, message=%s",
                     channel,
-                    window_id,
+                    webview_id,
                     _ipc_message_preview(message_str),
                 )
             if _ipc_debug_enabled():
                 print(
-                    f"[ipc] <- channel={channel} window_id={window_id} "
+                    f"[ipc] <- channel={channel} webview_id={webview_id} "
                     f"message={_ipc_message_preview(message_str)}",
                     flush=True,
                 )
 
-            if channel in self._handlers:
-                handler = self._handlers[channel]
-                result = handler(window_id, message_str)
+            registration = self._handlers.get(channel)
+            if registration is not None:
+                handler, source_webview = registration
+                source_id = (
+                    webview_id
+                    if source_webview
+                    else self.dll_manager.window_id_for_view(webview_id)
+                )
+                result = handler(source_id, message_str)
                 if logger.isEnabledFor(logging.DEBUG):
                     logger.debug(
                         "IPC handler for '%s' returned: %s",
@@ -259,11 +268,14 @@ class IPCManager:
                     return ptr
             return 0
 
-    def on(self, channel: str) -> Callable[[IPCHandler], IPCHandler]:
+    def on(
+        self, channel: str, *, source_webview: bool = False
+    ) -> Callable[[IPCHandler], IPCHandler]:
         """Decorator to register an IPC handler
 
         Args:
             channel: IPC channel name
+            source_webview: Pass the originating WebView ID instead of the default parent window ID
 
         Returns:
             Decorator function
@@ -277,7 +289,7 @@ class IPCManager:
         """
 
         def decorator(handler: IPCHandler) -> IPCHandler:
-            self.register_handler(channel, handler)
+            self.register_handler(channel, handler, source_webview=source_webview)
             return handler
 
         return decorator
