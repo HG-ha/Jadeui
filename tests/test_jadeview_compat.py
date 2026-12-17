@@ -2,12 +2,13 @@
 
 import ctypes
 import unittest
-from unittest.mock import Mock, patch
+from contextlib import ExitStack
+from unittest.mock import Mock, call, patch
 
 from jadeui import IPCManager, JadeUIApp, LocalServer, Window, on_app_event
 from jadeui import webview as views
 from jadeui.core import DLLManager
-from jadeui.core.types import REQUEST_FAILED, REQUEST_SUCCEEDED, REQUEST_WAITING
+from jadeui.core.types import REQUEST_FAILED, REQUEST_SUCCEEDED, REQUEST_WAITING, IpcCallback
 
 
 class JadeViewTests(unittest.TestCase):
@@ -80,7 +81,15 @@ class JadeViewTests(unittest.TestCase):
                 request.poll()
         self.native.release_request.assert_called_once_with(23)
 
-    def test_ipc_and_page_events_use_parent_window(self):
+    def _invoke_native_ipc(self, channel, source_id, message):
+        (pointer,) = (
+            arguments[1]
+            for arguments, _ in self.native.register_ipc_handler.call_args_list
+            if arguments[0] == channel
+        )
+        return ctypes.cast(pointer, IpcCallback)(source_id, message)
+
+    def test_ipc_defaults_to_parent_window(self):
         self.native.get_webview_parent_window_id.side_effect = {6: 5, 9: 8}.__getitem__
         self.native.register_ipc_handler.return_value = 1
         ipc = IPCManager()
@@ -89,6 +98,73 @@ class JadeViewTests(unittest.TestCase):
         ipc._ipc_callbacks["windowAction"](6, b"close")
         handler.assert_called_once_with(5, "close")
 
+    def test_ipc_can_opt_in_to_distinct_webviews_of_the_same_window(self):
+        self.native.get_webview_parent_window_id.side_effect = {6: 5, 7: 5}.__getitem__
+        self.native.register_ipc_handler.return_value = 1
+        ipc = IPCManager()
+        by_window = Mock(return_value=None)
+        by_view = Mock(return_value=None)
+        ipc.register_handler("by-window", by_window)
+        ipc.on("by-view", source_webview=True)(by_view)
+
+        for webview_id in (6, 7):
+            self._invoke_native_ipc(b"by-window", webview_id, b"source")
+            self._invoke_native_ipc(b"by-view", webview_id, b"source")
+
+        self.assertEqual(by_window.call_args_list, [call(5, "source"), call(5, "source")])
+        self.assertEqual(by_view.call_args_list, [call(6, "source"), call(7, "source")])
+        self.assertEqual(self.native.get_webview_parent_window_id.call_count, 2)
+
+    def test_run_window_actions_use_parent_id_not_an_unrelated_window_id(self):
+        self.native.get_webview_parent_window_id.return_value = 5
+        self.native.register_ipc_handler.return_value = 1
+        self.native.jade_text_create.return_value = 0
+        window = Window()
+        window.id = 5
+        unrelated = Mock()
+        app = Mock()
+        app.is_ready.return_value = True
+
+        def dispatch():
+            self._invoke_native_ipc(b"windowAction", 6, b"minimize")
+            self._invoke_native_ipc(b"windowAction:maximize", 6, b"")
+            self._invoke_native_ipc(b"windowAction:close", 6, b"")
+
+        app.run.side_effect = dispatch
+        with ExitStack() as setup:
+            setup.enter_context(patch.object(JadeUIApp, "get_instance", return_value=app))
+            setup.enter_context(patch.object(Window, "_windows", {5: window, 6: unrelated}))
+            actions = [
+                setup.enter_context(patch.object(window, name))
+                for name in ("minimize", "maximize", "close")
+            ]
+            window.run(url="about:blank")
+        for action in actions:
+            action.assert_called_once_with()
+        self.assertEqual(unrelated.mock_calls, [])
+
+    def test_drag_uses_parent_window_of_originating_webview(self):
+        self.native.get_webview_parent_window_id.return_value = 5
+        self.native.register_ipc_handler.return_value = 1
+        self.native.create_webview_window.return_value = 5
+        self.native.is_window_fullscreen.return_value = 0
+        self.native.is_window_maximized.return_value = 0
+        self.native.jade_text_create.return_value = 0
+        window = Window(drag_regions=True)
+        unrelated = Mock()
+        with ExitStack() as setup:
+            setup.enter_context(patch.object(Window, "_windows", {6: unrelated}))
+            setup.enter_context(patch.object(Window, "_drag_ipc", None))
+            setup.enter_context(patch.object(Window, "_global_handlers_registered", True))
+            setup.enter_context(patch.object(window, "get_bounds", return_value={"x": 10, "y": 20}))
+            window._create_window()
+            self._invoke_native_ipc(b"__jadeui_drag_window__", 6, b"[true,3,8]")
+
+        self.native.set_window_position.assert_called_once_with(5, 13, 28)
+        self.assertEqual(unrelated.mock_calls, [])
+
+    def test_page_events_use_parent_window(self):
+        self.native.get_webview_parent_window_id.side_effect = {6: 5, 9: 8}.__getitem__
         window = Window()
         window.id = 5
         loaded = Mock(return_value=None)

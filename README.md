@@ -150,6 +150,18 @@ def on_ready():
 app.run()
 ```
 
+### IPC 回调的来源 ID
+
+常规 `ipc.on` 和 `ipc.register_handler` 的回调第一个参数仍是父窗口 ID，可以继续传给
+`Window.get_window_by_id()`。需要区分同一窗口里的多个 WebView 时，请显式指定
+`source_webview=True`，回调会收到发起 `jade.invoke` 的 WebView ID。
+
+```python
+@ipc.on("identify-view", source_webview=True)
+def identify_view(webview_id, message):
+    return str(webview_id)
+```
+
 ## 示例项目
 
 运行 [examples](./examples) 下的示例前，请在仓库根目录执行 `python -m pip install -e .`，确保示例使用当前源码中的 SDK。
